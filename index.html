@@ -219,7 +219,7 @@ td .im{float:left;margin:0 10px 0 0}
         <p>Ajoute le programme d’aujourd’hui au calendrier de ton téléphone : il sonnera à chaque action.</p>
         <button id="b-rappels" type="button">Ajouter les rappels</button>
         <p id="r-dit" role="status"></p>
-        <p class="note">À refaire chaque matin. Si ton plan change dans la journée, supprime les anciens rappels du calendrier : ils commencent tous par « COC ».</p></details>
+        <p class="note">À faire une seule fois par jour, le matin : sinon les rappels sont en double. Si ton plan change dans la journée, supprime les anciens rappels du calendrier : ils commencent tous par « COC ».</p></details>
       <div id="p-suite"></div>
       <details class="pli"><summary>Achats et objets à utiliser</summary><div id="p-conseils"></div></details>
       <details class="pli"><summary>Mes niveaux le jour de l’HDV suivant</summary><div id="p-niveaux"></div></details>
@@ -4781,7 +4781,7 @@ td .im{float:left;margin:0 10px 0 0}
         $2("r-dit").textContent = "Ouvre cette page dans Safari : les autres navigateurs ne savent pas ajouter au calendrier.";
         return;
       }
-      $2("r-dit").textContent = `${nb} : touche « Tout ajouter », puis choisis un calendrier. Si tu ne vois que « OK », rien n’est ajouté.`;
+      $2("r-dit").textContent = `${nb} : si « Tout ajouter » apparaît, touche-le. Ensuite, ouvre Calendrier et touche « Aujourd’hui » pour les voir.`;
       window.location.href = url;
       return;
     }
