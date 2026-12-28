@@ -2876,6 +2876,83 @@ td .im{float:left;margin:0 10px 0 0}
     const arrivee = etatAuPassage(depart, cat2, actions, fin);
     return { fin, minimum: Math.min(plan.minimum, fin), files, actions, journal: r.journal, etat: r.etat, depart, arrivee, manque, passage: hdv && plan.passage && { ...plan.passage, t: hdv.t, fin: finHdv(r) || plan.passage.fin } || null, prio, attendues, direct: !!options2.direct, remparts: options2.remparts === void 0 ? true : options2.remparts, essais: plan.essais, cree: depart.t };
   }
+  var seSert = (cat2, objet2, file) => {
+    const p = Object.keys(POTIONS).map((k) => POTIONS[k]).find((x) => x.objet === objet2);
+    if (p) return p.files.includes(file);
+    const cats = LIVRES[objet2] || MARTEAUX[objet2];
+    return !!cats && Array.from(cat2.objets.values()).some((o2) => o2.file === file && cats.includes(o2.cat));
+  };
+  var USAGES = ["potion", "livre", "marteau"];
+  function objetsDuPlan(depart, actions) {
+    return unitesDuSac(depart).concat(actions.filter((a) => a.type === "gain" && SERT.has(a.objet)).flatMap((a) => Array.from({ length: a.nb || 1 }, () => ({ objet: a.objet, des: a.t, fin: a.expire || Infinity }))));
+  }
+  function objetsOublies(depart, cat2, actions, file) {
+    const reste = {};
+    for (const u of objetsDuPlan(depart, actions)) if (seSert(cat2, u.objet, file)) reste[u.objet] = (reste[u.objet] || 0) + 1;
+    for (const a of actions) if (a.type === "acheter" && reste[a.objet] !== void 0) reste[a.objet] += 1;
+    for (const a of actions) if (USAGES.includes(a.type) && reste[a.objet] !== void 0) reste[a.objet] -= 1;
+    return Object.keys(reste).filter((k) => reste[k] > 0);
+  }
+  function* completer(depart, cat2, vieux, plan, file, options2 = {}) {
+    const oublies = objetsOublies(depart, cat2, vieux.actions, file);
+    if (!vieux.files[file] || !depart.places[file] || !oublies.length) return null;
+    const objectifs2 = options2.objectifs || OBJECTIFS;
+    const sienne = (a) => {
+      if (a.type === "gain") return false;
+      if (a.id !== void 0) return cat2.objet(a.id).file === file;
+      return (a.type === "potion" || a.type === "acheter") && !MARTEAUX[a.objet] && seSert(cat2, a.objet, file);
+    };
+    const autres = vieux.actions.filter((a) => !sienne(a));
+    let unites2 = objetsDuPlan(depart, vieux.actions);
+    for (const a of autres) {
+      if (!USAGES.includes(a.type)) continue;
+      const k = unites2.findIndex((u) => u.objet === a.objet && u.des <= a.t && u.fin > a.t);
+      if (k >= 0) unites2 = unites2.filter((u, i) => i !== k);
+    }
+    const base = copier(depart);
+    const apres = { niveaux: [], unites: [], potions: [], utilises: {} };
+    const depenses = [];
+    for (const a of autres) {
+      if (a.type === "acheter") {
+        depenses.push({ t: a.t, prix: a.prix });
+        if (BOUTIQUE[a.objet].delaiJours) base.achats[a.objet] = a.t;
+      }
+      if (a.type === "marteau") apres.utilises[a.objet] = a.t;
+      if (a.type === "potion") apres.potions.push({ t: a.t, objet: a.objet });
+    }
+    for (const f of vieux.journal) {
+      if (f.type !== "fin" || f.file !== "ouvrier") continue;
+      if (NIV3[f.id] && f.id !== HDV) apres.niveaux.push({ t: f.t, quoi: NIV3[f.id], niveau: f.vers });
+      for (const o2 of cat2.objets.values()) if (o2.origine && o2.origine.id === f.id && o2.origine.niveau === f.vers) apres.unites.push({ t: f.t, id: o2.id });
+    }
+    const horizon = Math.max(vieux.fin, ...vieux.actions.map((a) => a.t));
+    const ctx = preparer(base, cat2, file, {
+      prio: vieux.prio,
+      dispo: disponibilites(depart.indispos),
+      objectifs: objectifs2,
+      apres,
+      horizon,
+      direct: vieux.direct,
+      depenses,
+      medailles: depart.medailles,
+      revenus: autres.filter((a) => a.type === "gain" && a.objet === "medailles").map((a) => ({ t: a.t, nb: a.nb })),
+      unites: unites2
+    });
+    const genes = vieux.files[file].genes;
+    const c = chercher(ctx, { essais: options2.essais || 600, graine: options2.graine || 1, lot: options2.lot, departs: genes ? [genes] : [] });
+    let e3 = c.next();
+    while (!e3.done) {
+      yield { file, essais: e3.value.essais, total: options2.essais || 600 };
+      e3 = c.next();
+    }
+    const x = e3.value;
+    const neuves = ranger(x.potions.concat(x.actions).map((a, i) => ({ a, i })).filter((y) => y.a.t <= Math.max(horizon, x.fin)).sort((p, q) => p.a.t - q.a.t || p.i - q.i).map((y) => y.a), depart, cat2);
+    const actions = autres.concat(neuves).map((a, i) => ({ a, i })).sort((p, q) => p.a.t - q.a.t || p.i - q.i).map((y) => y.a);
+    const n = rejouer(depart, cat2, actions, { ...plan, genes: { ...plan.genes, [file]: x.genes }, fins: plan.fins.concat({ t: x.fin }), files: plan.files.map((f) => f.file === file ? { ...f, perdu: x.perdu } : f) }, objectifs2, options2);
+    if (!n || n.fin > vieux.fin + 6e4 || n.passage && vieux.passage && n.passage.fin > vieux.passage.fin + 6e4) return null;
+    const gagne = ctx.continu ? objetsOublies(depart, cat2, n.actions, file).length < oublies.length : n.files[file].fin < vieux.files[file].fin - 6e4;
+    return gagne ? n : null;
+  }
   function recevoir(depart, cat2, gains, dispo) {
     const unites2 = unitesDuSac(depart);
     const revenus = [];
@@ -3918,7 +3995,18 @@ td .im{float:left;margin:0 10px 0 0}
         if (v.erreurs.length) throw new Error(v.erreurs[0]);
         return { ...x, controles: v.controles, attente: v.attente };
       };
-      if (vieux && avant(note(vieux), note(r)) && !verifierPlan(vieux, cat2).erreurs.length) return { r: controle2(vieux), refus, garde: true, essais: r.essais };
+      if (vieux && avant(note(vieux), note(r)) && !verifierPlan(vieux, cat2).erreurs.length) {
+        let x = vieux;
+        for (const file of ["animalerie", "labo"]) {
+          const p = { ...ancien, genes: Object.keys(x.files).reduce((s, k) => {
+            s[k] = x.files[k].genes;
+            return s;
+          }, {}), fins: x.journal.filter((j) => j.type === "fin") };
+          const y = yield* completer(depart, cat2, x, p, file, { essais: Math.max(600, Math.round(o2.essais / 10)), graine: o2.graine || 1, lot: o2.lot, objectifs: d.objectifs(), remparts: d.remparts(), direct: d.direct(), deja: d.dejaDepense(t) });
+          if (y && !verifierPlan(y, cat2).erreurs.length) x = y;
+        }
+        return { r: controle2(x), refus, garde: x === vieux, essais: r.essais };
+      }
       return { r: controle2(r), refus, garde: false, essais: r.essais };
     };
     d.ancienPlan = (depart, t) => {
@@ -4392,7 +4480,7 @@ td .im{float:left;margin:0 10px 0 0}
       const reste = d.slice(3);
       const ai = sac ? sac(o2) : 0;
       const vide = ai ? `Tu en as ${nombre(ai)}, ce plan ne s’en sert pas.` : "Aucune prévue dans ce plan.";
-      return `<li>${image(o2, true)}<div><b>${e(cat2.magie[o2].nom)}</b>${nb ? ` <small>${nombre(nb)} au total</small><ul>${d.slice(0, 3).map(point).join("")}</ul>` : `<p>${vide}</p>`}${reste.length ? `<details data-potion="${e(o2)}"><summary>${reste.length > 1 ? `Les ${reste.length} autres dates` : "Une autre date"}</summary><ul>${reste.map(point).join("")}</ul></details>` : ""}</div></li>`;
+      return `<li>${image(o2, true)}<div><b>${e(cat2.magie[o2].nom)}</b>${nb ? ` <small>${nombre(nb)} au total</small><ul>${d.slice(0, 3).map(point).join("")}</ul>` : `<p>${vide}</p>${ai ? `<button type="button" class="second petit" data-placer="${e(o2)}">L’ajouter au plan</button>` : ""}`}${reste.length ? `<details data-potion="${e(o2)}"><summary>${reste.length > 1 ? `Les ${reste.length} autres dates` : "Une autre date"}</summary><ul>${reste.map(point).join("")}</ul></details>` : ""}</div></li>`;
     }).join("")}</ul>`;
   }
   function afficherPlan(plan, cat2, faits, nuits2, maintenant, hdv, sac) {
@@ -6585,6 +6673,13 @@ td .im{float:left;margin:0 10px 0 0}
     $2("p-retard").hidden = true;
     planifier({ motif: "Plan remis à l’heure." });
     window.scrollTo(0, 0);
+  });
+  $2("p-potions").addEventListener("click", (ev) => {
+    const o2 = ev.target.dataset && ev.target.dataset.placer;
+    if (o2) {
+      planifier({ motif: `${nomObjet(o2)}.` });
+      window.scrollTo(0, 0);
+    }
   });
   $2("b-mieux").addEventListener("click", () => {
     planifier({ mieux: true });
