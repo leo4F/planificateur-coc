@@ -801,6 +801,7 @@ td .im{float:left;margin:0 10px 0 0}
   // src/moteur/bilan.js
   var OBJECTIFS = [
     { cle: "defenses", nom: "Défenses", types: ["Defense", "Worker"], cible: "max", bloquant: true },
+    { cle: "autres", nom: "Casernes, usines, mines et réserves", types: ["Army", "Resource"], cible: "max", bloquant: true },
     { cle: "pieges", nom: "Pièges", types: ["Trap"], cible: "max", bloquant: true },
     {
       cle: "heros",
@@ -816,15 +817,23 @@ td .im{float:left;margin:0 10px 0 0}
     },
     {
       cle: "familiers",
-      nom: "Familiers, tes priorités",
+      nom: "Tes 4 familiers, niveau 12",
       bloquant: false,
+      liste: [[73000001, 12], [73e6, 12], [73000002, 12], [73000003, 12]]
+    },
+    // suite : après le niveau 12, avant tous les autres familiers.
+    {
+      cle: "familiers-suite",
+      nom: "Tes 4 familiers, du niveau 12 au max",
+      bloquant: false,
+      suite: true,
+      depuis: 12,
       liste: [[73000001, "max"], [73e6, "max"], [73000002, "max"], [73000003, "max"]]
     },
     // second : lancé seulement si aucun des familiers au-dessus ne peut l'être.
     { cle: "familiers-second", nom: "Familier secondaire", bloquant: false, second: true, liste: [[73000010, "max"]] },
     { cle: "labo-reste", nom: "Labo, tout le reste", cats: ["troupe", "siege", "sort"], cible: "max", bloquant: false, reste: true },
-    { cle: "familiers-reste", nom: "Familiers, tout le reste", cats: ["familier"], cible: "max", bloquant: false, reste: true },
-    { cle: "autres", nom: "Armée, mines et réserves", types: ["Army", "Resource"], cible: "max", bloquant: false }
+    { cle: "familiers-reste", nom: "Familiers, tout le reste", cats: ["familier"], cible: "max", bloquant: false, reste: true }
   ];
   function etapes(cat2, objet2, cible, quand) {
     const liste3 = [];
@@ -854,7 +863,7 @@ td .im{float:left;margin:0 10px 0 0}
         if (cible === null) continue;
         const max = cat2.niveauMax(o2.id, hdv);
         const but = cible === "max" ? max : Math.min(cible, max);
-        const et = etapes(cat2, o2, but, village2.maintenant);
+        const et = etapes(cat2, o2, but, village2.maintenant).filter((x) => !ob.depuis || x.vers > ob.depuis);
         const duree2 = et.reduce((s, e3) => s + e3.duree, 0);
         lignes.push({ id: o2.id, nom: def.nom, file: def.file, nb: o2.nb, niveau: o2.niveau, but, etapes: et.length, duree: duree2 });
       }
@@ -1254,13 +1263,13 @@ td .im{float:left;margin:0 10px 0 0}
   }
   function prendre(etat2, objet2, nb) {
     let reste = nb;
-    const lots = (etat2.stock[objet2] || []).filter((l) => l.expire === null || l.expire > etat2.t).sort((a, b2) => (a.expire === null ? Infinity : a.expire) - (b2.expire === null ? Infinity : b2.expire));
-    for (const l of lots) {
+    const lots2 = (etat2.stock[objet2] || []).filter((l) => l.expire === null || l.expire > etat2.t).sort((a, b2) => (a.expire === null ? Infinity : a.expire) - (b2.expire === null ? Infinity : b2.expire));
+    for (const l of lots2) {
       const n = Math.min(l.nb, reste);
       l.nb -= n;
       reste -= n;
     }
-    etat2.stock[objet2] = lots.filter((l) => l.nb > 0);
+    etat2.stock[objet2] = lots2.filter((l) => l.nb > 0);
   }
   function trouver(etat2, id, de, exemplaire) {
     const tous = etat2.objets.filter((x) => x.id === id && x.niveau === de && !x.occupe && x.nb > 0 && (exemplaire === void 0 || x.n === exemplaire));
@@ -1435,11 +1444,141 @@ td .im{float:left;margin:0 10px 0 0}
     return { possible: !refus.length, refus, journal, etat: etat2 };
   }
 
-  // src/moteur/optimiseur.js
+  // src/donnees/reserves.js
+  var OR_ELIXIR = [1500, 3e3, 6e3, 12e3, 25e3, 45e3, 1e5, 225e3, 45e4, 85e4, 175e4, 2e6, 3e6, 4e6, 45e5, 5e6, 55e5, 6e6, 65e5, 7e6];
+  var HDV_OR = [1e3, 2500, 1e4, 5e4, 1e5, 3e5, 5e5, 75e4, 1e6, 15e5, 2e6, 2e6, 2e6, 3e6, 3e6, 4e6, 4e6, 5e6, 5e6];
+  var RESERVES = {
+    1000005: { Gold: OR_ELIXIR },
+    1000003: { Elixir: OR_ELIXIR },
+    1000024: { "Dark Elixir": [1e4, 17500, 4e4, 75e3, 14e4, 18e4, 22e4, 28e4, 33e4, 36e4, 39e4, 42e4, 45e4, 48e4] },
+    1000001: { Gold: HDV_OR, Elixir: HDV_OR, "Dark Elixir": [0, 0, 0, 0, 0, 0, 2500, 5e3, 1e4, 2e4, 2e4, 2e4, 2e4, 3e4, 3e4, 4e4, 4e4, 5e4, 5e4] }
+  };
+
+  // src/moteur/reserves.js
+  function capacites(objets) {
+    const c = { Gold: 0, Elixir: 0, "Dark Elixir": 0 };
+    for (const o2 of objets) {
+      const r = RESERVES[o2.id];
+      if (!r || !o2.niveau) continue;
+      for (const res of Object.keys(r)) {
+        c[res] += (o2.nb || 1) * r[res][Math.min(o2.niveau, r[res].length) - 1];
+      }
+    }
+    return c;
+  }
+  function suiviCapacites(objets, journal) {
+    const etapes3 = [{ t: -Infinity, c: capacites(objets) }];
+    const niv = objets.filter((o2) => RESERVES[o2.id]).map((o2) => ({ id: o2.id, niveau: o2.niveau, nb: o2.nb || 1, n: o2.n }));
+    for (const f of journal) {
+      if (f.type !== "fin" || !RESERVES[f.id]) continue;
+      const x = niv.find((o2) => o2.id === f.id && o2.niveau === f.vers - 1 && (f.exemplaire === void 0 || o2.n === f.exemplaire));
+      if (!x) continue;
+      x.niveau = f.vers;
+      etapes3.push({ t: f.t, c: capacites(niv) });
+    }
+    return (t) => {
+      let c = etapes3[0].c;
+      for (const e3 of etapes3) if (e3.t <= t) c = e3.c;
+      return c;
+    };
+  }
+
+  // src/moteur/remparts.js
+  function prochainRempart(objets, cat2, hdv, reductions, t) {
+    const max = cat2.niveauMax(REMPART, hdv);
+    const l = objets.filter((o2) => o2.id === REMPART && o2.nb > 0 && o2.niveau < max).sort((a, b2) => a.niveau - b2.niveau)[0];
+    if (!l) return null;
+    const p = cat2.amelioration(REMPART, l.niveau + 1, reductions, t);
+    return { de: l.niveau, vers: l.niveau + 1, nb: l.nb, cout: p.cout, coutPlein: p.coutPlein, anneaux: Math.max(1, Math.ceil(p.coutPlein / 1e6)), elixir: !!p.autreRes };
+  }
+  function enRemparts(r, mur, objets) {
+    if (!mur) return null;
+    if (r.objet === "Wall Ring") return r.nb / mur.anneaux;
+    const res = { Gold: "Gold", Elixir: "Elixir", "Rune of Gold": "Gold", "Rune of Elixir": "Elixir" }[r.objet];
+    if (!res || res === "Elixir" && !mur.elixir) return null;
+    const quantite = r.objet === res ? r.nb : r.nb * capacites(objets)[res];
+    return quantite / mur.cout;
+  }
   var H2 = 36e5;
   var J2 = 24 * H2;
+  var estMur = (a) => a.type === "lancer" && a.id === REMPART;
+  var lots = (objets, cat2, hdv) => {
+    const nb = {};
+    for (const o2 of objets) if (o2.id === REMPART && o2.nb > 0) nb[o2.niveau] = (nb[o2.niveau] || 0) + o2.nb;
+    const l = [];
+    let report = 0;
+    for (let n = 1; n < cat2.niveauMax(REMPART, hdv); n++) {
+      report += nb[n] || 0;
+      if (report) l.push({ de: n, nb: report, prix: cat2.ligne(REMPART, n + 1).cout });
+    }
+    return l;
+  };
+  var resteRemparts = (objets, cat2, hdv) => lots(objets, cat2, hdv).reduce((s, x) => ({ nb: s.nb + x.nb, cout: s.cout + x.nb * x.prix }), { nb: 0, cout: 0 });
+  function repartirRemparts({ objets, cat: cat2, hdv, reductions, journal, fin, jour, deja = 0 }) {
+    const restent = lots(objets, cat2, hdv);
+    const total = restent.reduce((s, x) => s + x.nb * x.prix, 0);
+    if (!total) return { actions: [], manque: 0 };
+    const cap = suiviCapacites(objets, journal);
+    const jours2 = /* @__PURE__ */ new Map();
+    for (const f of journal) {
+      if (f.type !== "lancer" || f.t > fin || f.id === REMPART) continue;
+      const k2 = jour(f.t);
+      if (!jours2.has(k2)) jours2.set(k2, { depense: 0, moments: [] });
+      const d = jours2.get(k2);
+      if (f.fait.res !== "Dark Elixir") d.depense += f.fait.cout;
+      if (cat2.objet(f.id).file !== "ouvrier") continue;
+      const m = d.moments[d.moments.length - 1];
+      if (!m || f.t - m.t >= H2) d.moments.push({ t: f.t });
+    }
+    const liste3 = [...jours2.values()].filter((d) => d.moments.length).sort((a, b2) => a.moments[0].t - b2.moments[0].t);
+    if (!liste3.length) return { actions: [], manque: restent.reduce((s, x) => s + x.nb, 0) };
+    liste3[0].depense += deja;
+    for (const d of liste3) {
+      const p = restent[0].prix;
+      for (const m of d.moments) {
+        m.taux = cat2.amelioration(REMPART, restent[0].de + 1, reductions, m.t).cout / p;
+        const c = cap(m.t);
+        m.max = (c.Gold + c.Elixir) / m.taux;
+      }
+      d.taux = d.moments[0].taux;
+      d.max = d.moments.reduce((s, m) => s + m.max, 0);
+    }
+    const part = (d, b2) => Math.min(d.max, Math.max(0, b2 - d.depense) / d.taux);
+    let bas = 0;
+    let haut = 1e10;
+    for (let i = 0; i < 60; i++) {
+      const b2 = (bas + haut) / 2;
+      if (liste3.reduce((s, d) => s + part(d, b2), 0) < total) bas = b2;
+      else haut = b2;
+    }
+    const actions = [];
+    let vise = 0;
+    let pose = 0;
+    let k = 0;
+    for (const d of liste3) {
+      vise += part(d, haut);
+      for (const m of d.moments) {
+        let place = m.max;
+        while (k < restent.length && pose < vise - 1) {
+          const x = restent[k];
+          const n = Math.min(x.nb, Math.ceil((vise - pose) / x.prix - 1e-6), Math.floor(place / x.prix + 1e-6));
+          if (n < 1) break;
+          actions.push({ t: m.t, type: "lancer", id: REMPART, de: x.de, nb: n });
+          x.nb -= n;
+          place -= n * x.prix;
+          pose += n * x.prix;
+          if (!x.nb) k++;
+        }
+      }
+    }
+    return { actions, manque: restent.reduce((s, x) => s + x.nb, 0) };
+  }
+
+  // src/moteur/optimiseur.js
+  var H3 = 36e5;
+  var J3 = 24 * H3;
   var JOUR_S = 86400;
-  var RECHARGE = 23 * H2;
+  var RECHARGE = 23 * H3;
   var NIV2 = { [HDV]: "hdv", [LABO]: "labo", [HALL]: "hall", [ANIMALERIE]: "animalerie" };
   var QUOI = ["hdv", "labo", "hall", "animalerie"];
   var hdvVise = (etat2) => etat2.niv.hdv + (etat2.chantiers.some((c) => c.id === HDV) ? 1 : 0);
@@ -1464,7 +1603,7 @@ td .im{float:left;margin:0 10px 0 0}
       const o2 = cat2.objet(id);
       const max = cat2.niveauMax(id, hdv);
       for (const ob of objectifs2) {
-        if (ob.second || !ob.bloquant && !ob.liste) continue;
+        if (ob.second || ob.suite || !ob.bloquant && !ob.liste) continue;
         let but = null;
         if (ob.liste) {
           const l = ob.liste.find(([i]) => i === id);
@@ -1511,7 +1650,8 @@ td .im{float:left;margin:0 10px 0 0}
     const promos = (etat2.reductions || []).filter((r) => r.actif && r.pourcent && r.fin > etat2.t && !(r.de >= r.fin));
     const bornes = [...new Set(promos.reduce((l, r) => l.concat(r.de > etat2.t ? [r.de, r.fin] : [r.fin]), []))].sort((a, b2) => a - b2);
     const quand = [etat2.t, ...bornes];
-    const seconds = new Set((options.objectifs || OBJECTIFS).filter((ob) => ob.second).flatMap((ob) => ob.liste.map(([id]) => id)));
+    const seconds = /* @__PURE__ */ new Map();
+    for (const ob of options.objectifs || OBJECTIFS) if (ob.second || ob.suite) for (const [id] of ob.liste) seconds.set(id, ob.suite ? 2 : 1);
     const chaines = [];
     const connus = /* @__PURE__ */ new Map();
     const ajouter2 = (id, n, niveau, exemplaire, des) => {
@@ -1532,7 +1672,7 @@ td .im{float:left;margin:0 10px 0 0}
           vers: v,
           cle: `${id}:${v}`,
           prio: v <= but,
-          second: seconds.has(id),
+          second: seconds.get(id) || 0,
           plein: l.duree / JOUR_S,
           duree: quand.map((t) => cat2.amelioration(id, v, etat2.reductions, t).duree),
           req: req.length ? req : null,
@@ -1732,7 +1872,7 @@ td .im{float:left;margin:0 10px 0 0}
     const speciaux = g.objets.slice().sort((a, b2) => a.t - b2.t);
     const pris = new Uint8Array(ctx.unites.length);
     const achete = { ...ctx.achats };
-    const attendu = (o2) => Math.max(ctx.utilises[o2] || 0, achete[o2] ? achete[o2] + BOUTIQUE[o2].delaiJours * J2 : 0);
+    const attendu = (o2) => Math.max(ctx.utilises[o2] || 0, achete[o2] ? achete[o2] + BOUTIQUE[o2].delaiJours * J3 : 0);
     const pretAide = ctx.aide ? { t: ctx.aide.pretLe } : null;
     const terminer2 = (p, t2) => {
       const c = p.c;
@@ -1747,7 +1887,7 @@ td .im{float:left;margin:0 10px 0 0}
       }
       const ch = chaines[c.ch];
       if (NIV2[ch.id]) niv[NIV2[ch.id]] = Math.max(niv[NIV2[ch.id]], c.vers);
-      if (c.pas) valeur += c.pas.valeur * (c.fin - ctx.t0) / J2;
+      if (c.pas) valeur += c.pas.valeur * (c.fin - ctx.t0) / J3;
       if (detail) fins.push({ t: c.fin, id: ch.id, vers: c.vers, prio: c.prio });
       return t2;
     };
@@ -1787,7 +1927,7 @@ td .im{float:left;margin:0 10px 0 0}
         charge -= s * pl.length;
         longue -= s;
       }
-      return { note: (q - ctx.t0) / J2 + Math.max(charge / pl.length, longue) / JOUR_S + valeur * 2e-5 };
+      return { note: (q - ctx.t0) / J3 + Math.max(charge / pl.length, longue) / JOUR_S + valeur * 2e-5 };
     };
     const enPas = (i) => pl.some((p) => p.c && p.c.ch === i && p.c.pas);
     let t = dispo.prochain(minute(ctx.t0));
@@ -1850,15 +1990,15 @@ td .im{float:left;margin:0 10px 0 0}
           s2.vu = tampon;
           const d = s2.duree[ph];
           const f = finir(tr, t, d, null);
-          const attente = (dispo.prochain(f) - f) / H2;
+          const attente = (dispo.prochain(f) - f) / H3;
           let n = -w.nuit * attente + (w.biais[s2.cle] || 0);
           if (s2.prio) {
             n += w.chaine * s2.reste + w.long * s2.plein;
             if (ph < bornes.length) {
-              const u = 1 - (dernierDispo[ph] - t) / (g.approche * J2);
+              const u = 1 - (dernierDispo[ph] - t) / (g.approche * J3);
               if (u > 0) n += g.gain * u * (s2.plein - d / JOUR_S);
             }
-          } else n += s2.valeur * 5 - (s2.second ? 9e4 : 1e5);
+          } else n += s2.valeur * 5 - (1e5 - s2.second * 1e4);
           if (n > note2) {
             note2 = n;
             meilleur = i;
@@ -1902,8 +2042,8 @@ td .im{float:left;margin:0 10px 0 0}
         let b2 = null;
         let m = -1;
         for (const p of pl) {
-          if (!p.c || p.c.fin - t < 2 * H2) continue;
-          const r = (p.c.prio ? 1e3 : 0) + (p.c.pas ? p.c.pas.reste : 0) + (p.c.fin - t) / (1e3 * J2);
+          if (!p.c || p.c.fin - t < 2 * H3) continue;
+          const r = (p.c.prio ? 1e3 : 0) + (p.c.pas ? p.c.pas.reste : 0) + (p.c.fin - t) / (1e3 * J3);
           if (r > m) {
             m = r;
             b2 = p;
@@ -1934,7 +2074,7 @@ td .im{float:left;margin:0 10px 0 0}
     for (const p of pl) moyenne += p.dernier - ctx.t0;
     moyenne /= Math.max(1, pl.length);
     const bloque = restants > 0;
-    const note = (finPrio - ctx.t0) / J2 + 0.3 * moyenne / J2 + valeur * 2e-5 + (bloque ? 1e4 : 0);
+    const note = (finPrio - ctx.t0) / J3 + 0.3 * moyenne / J3 + valeur * 2e-5 + (bloque ? 1e4 : 0);
     return { note, fin: finPrio, moyenne: ctx.t0 + moyenne, perdu: perdu / 1e3, bloque, actions, fins };
   }
   function achats(ctx, g) {
@@ -1955,7 +2095,7 @@ td .im{float:left;margin:0 10px 0 0}
       const b2 = BOUTIQUE[o2.objet];
       if (!b2) return null;
       if (b2.delaiJours) {
-        if (dernier[o2.objet] && o2.t < dernier[o2.objet] + b2.delaiJours * J2) return null;
+        if (dernier[o2.objet] && o2.t < dernier[o2.objet] + b2.delaiJours * J3) return null;
         dernier[o2.objet] = o2.t;
       }
       o2.achat = true;
@@ -1980,16 +2120,16 @@ td .im{float:left;margin:0 10px 0 0}
     const entre = (a, b2) => a + (b2 - a) * alea();
     const choisir = (l) => l[Math.floor(alea() * l.length)];
     const cles = [...new Set(ctx.chaines.flatMap((c) => c.pas.filter((p) => p.prio).map((p) => p.cle)))];
-    const finUtile = ctx.bornes.length ? ctx.bornes[ctx.bornes.length - 1] : ctx.t0 + 10 * J2;
+    const finUtile = ctx.bornes.length ? ctx.bornes[ctx.bornes.length - 1] : ctx.t0 + 10 * J3;
     const moment = (loin, objet2) => {
       const dues = ctx.unites.filter((u) => u.objet === objet2 && (u.des > ctx.t0 || u.fin < Infinity));
       if (dues.length && alea() < 0.5) {
         const u = choisir(dues);
-        const t2 = u.des + alea() * (Math.min(u.fin, Math.max(finUtile, u.des + 2 * J2) + (loin ? 30 * J2 : 0)) - u.des);
+        const t2 = u.des + alea() * (Math.min(u.fin, Math.max(finUtile, u.des + 2 * J3) + (loin ? 30 * J3 : 0)) - u.des);
         return ctx.dispo.prochain(Math.ceil(t2 / 3e5) * 3e5);
       }
-      const max = !loin && ctx.bornes.length > 1 && alea() < 0.6 ? ctx.bornes[0] : Math.max(finUtile, ctx.t0 + J2);
-      const t = ctx.t0 + alea() * ((loin ? max + 30 * J2 : max) - ctx.t0);
+      const max = !loin && ctx.bornes.length > 1 && alea() < 0.6 ? ctx.bornes[0] : Math.max(finUtile, ctx.t0 + J3);
+      const t = ctx.t0 + alea() * ((loin ? max + 30 * J3 : max) - ctx.t0);
       const g = ctx.dispo.prochain(Math.ceil(t / 3e5) * 3e5);
       return Math.max(g, ctx.dispo.prochain(minute(ctx.t0)));
     };
@@ -2025,7 +2165,7 @@ td .im{float:left;margin:0 10px 0 0}
           const i = Math.floor(alea() * objets);
           const o2 = i < g.potions.length ? g.potions[i] : g.objets[i - g.potions.length];
           const loin = i >= g.potions.length;
-          o2.t = alea() < 0.6 ? ctx.dispo.prochain(Math.max(ctx.t0, Math.round((o2.t + entre(-6, 6) * H2 * choisir([0.1, 1, 4])) / 3e5) * 3e5)) : moment(loin, o2.objet);
+          o2.t = alea() < 0.6 ? ctx.dispo.prochain(Math.max(ctx.t0, Math.round((o2.t + entre(-6, 6) * H3 * choisir([0.1, 1, 4])) / 3e5) * 3e5)) : moment(loin, o2.objet);
           if (o2.t < ctx.t0) o2.t = ctx.dispo.prochain(minute(ctx.t0));
         } else if (objets && alea() < 0.5) {
           const i = Math.floor(alea() * objets);
@@ -2038,7 +2178,7 @@ td .im{float:left;margin:0 10px 0 0}
     };
     let n = 0;
     const travaux = ctx.chaines.reduce((s, c) => s + c.pas.filter((p) => p.prio).length, 0);
-    const coupe = ctx.bornes.length && travaux > 8 * ctx.places.length ? ctx.bornes[ctx.bornes.length - 1] + H2 : 0;
+    const coupe = ctx.bornes.length && travaux > 8 * ctx.places.length ? ctx.bornes[ctx.bornes.length - 1] + H3 : 0;
     const rapide = (g) => achats(ctx, g) ? derouler(ctx, g, false, coupe).note : Infinity;
     const semis = [];
     for (const base of [
@@ -2113,7 +2253,7 @@ td .im{float:left;margin:0 10px 0 0}
   function minimumAvec(ctx, finConnue, marteaux, medailles) {
     const P = ctx.places.length;
     if (!P) return ctx.t0;
-    const jours2 = Math.max(0, (finConnue - ctx.t0) / J2) + 1;
+    const jours2 = Math.max(0, (finConnue - ctx.t0) / J3) + 1;
     let gainPotion = 0;
     let meilleure = 0;
     for (const o2 of Object.keys(ctx.potions)) {
@@ -2124,7 +2264,7 @@ td .im{float:left;margin:0 10px 0 0}
     const vmax = Math.max(1, ...Object.values(ctx.potions).map((x) => x.vitesse));
     for (const a of ctx.actives) gainPotion += (vmax - 1) * (a.fin - ctx.t0) / 1e3;
     gainPotion += meilleure;
-    const aide = ctx.aide ? ctx.aide.vitesse * ctx.aide.duree * (Math.floor(jours2 * J2 / RECHARGE) + 2) / 1e3 : 0;
+    const aide = ctx.aide ? ctx.aide.vitesse * ctx.aide.duree * (Math.floor(jours2 * J3 / RECHARGE) + 2) / 1e3 : 0;
     const sauts = (chaines) => {
       let s = 0;
       const l = chaines.map(([c, e3]) => ({ cat: c.cat, d: c.pas.filter((p) => p.prio).map((p) => p.plein * JOUR_S).concat(e3 && e3.prio ? [e3.reste] : []) }));
@@ -2176,25 +2316,46 @@ td .im{float:left;margin:0 10px 0 0}
     let mieux = yield* passe(depart, cat2, { ...commun, essais, part: 1, genes: options.genes, avant: 0, total: essais });
     let faits = mieux.essais;
     const { ouvrier, labo } = mieux.files;
-    if (ouvrier && labo && labo.fin > ouvrier.fin + H2 && mieux.partage) {
+    if (ouvrier && labo && labo.fin > ouvrier.fin + H3 && mieux.partage) {
       for (const part of [0.5, 0]) {
         const p = yield* passe(depart, cat2, { ...commun, essais: Math.round(essais / 2), part, avant: faits, total: 2 * essais });
         faits += p.essais;
         if (p.fin < mieux.fin) mieux = p;
       }
     }
-    const { files, actions, fin, horizon } = mieux;
-    const r = simuler(depart, cat2, actions, Math.max(horizon, depart.t) + 1e3);
+    const { files, fin, horizon } = mieux;
+    const murs = avecRemparts(depart, cat2, mieux.actions, Math.max(horizon, depart.t) + 1e3, files.ouvrier ? files.ouvrier.fin : fin, options.deja);
+    const { actions, r } = murs;
     if (!r.possible) throw new Error(`Plan refusé par le simulateur : ${r.refus[0].raison}`);
     const vraie = derniereFin(depart, cat2, r.journal, commun.prio, ["ouvrier", "labo"]);
     if (!Object.values(files).some((f) => f.bloque) && Math.abs(vraie - fin) > 6e4) throw new Error("Les deux calculs du plan ne tombent pas d’accord");
     const arrivee = simuler(depart, cat2, actions.filter((a) => a.t <= fin), Math.max(fin, depart.t) + 1e3).etat;
     const limite = Math.max(files.ouvrier ? files.ouvrier.minimum : 0, files.labo ? files.labo.minimum : 0, depart.t);
-    return { fin, minimum: limite, files, actions, journal: r.journal, etat: r.etat, depart, arrivee, essais: faits, cree: depart.t, medailles: mieux.medailles };
+    return { fin, minimum: limite, files, actions, journal: r.journal, etat: r.etat, depart, arrivee, manque: murs.manque, essais: faits, cree: depart.t, medailles: mieux.medailles };
   }
-  function rejouer(depart, cat2, actions, plan, objectifs2 = OBJECTIFS) {
-    const bout = Math.max(depart.t, plan.fin, ...plan.fins.map((f) => f.t), ...actions.map((a) => a.t)) + 1e3;
-    const r = simuler(depart, cat2, actions, bout);
+  function avecRemparts(depart, cat2, toutes, bout, fin, deja) {
+    const sans = toutes.filter((a) => !estMur(a));
+    const poses = toutes.filter(estMur).reduce((s, a) => s + a.nb, 0);
+    if (poses && poses === resteRemparts(depart.objets, cat2, depart.niv.hdv).nb) {
+      const deja1 = simuler(depart, cat2, toutes, bout);
+      if (deja1.possible) return { actions: toutes, r: deja1, manque: 0 };
+    }
+    const r = simuler(depart, cat2, sans, bout);
+    if (!r.possible) return { actions: sans, r, manque: 0 };
+    const m = repartirRemparts({ objets: depart.objets, cat: cat2, hdv: depart.niv.hdv, reductions: depart.reductions, journal: r.journal, fin, jour: (t) => new Date(t).setHours(0, 0, 0, 0), deja });
+    if (!m.actions.length) return { actions: sans, r, manque: m.manque };
+    const actions = [];
+    let k = 0;
+    for (const a of sans) {
+      if (a.type === "lancer" && cat2.objet(a.id).file === "ouvrier") while (k < m.actions.length && m.actions[k].t <= a.t) actions.push(m.actions[k++]);
+      actions.push(a);
+    }
+    return { actions, r: simuler(depart, cat2, actions, bout), manque: m.manque };
+  }
+  function rejouer(depart, cat2, anciennes, plan, objectifs2 = OBJECTIFS, deja = 0) {
+    const bout = Math.max(depart.t, plan.fin, ...plan.fins.map((f) => f.t), ...anciennes.map((a) => a.t)) + 1e3;
+    const ouvrier = plan.files.find((f) => f.file === "ouvrier");
+    const { actions, r, manque } = avecRemparts(depart, cat2, anciennes, bout, ouvrier ? ouvrier.fin : plan.fin, deja);
     if (!r.possible) return null;
     const prio = cibles(depart, cat2, objectifs2);
     for (const x of r.etat.objets) if ((prio.get(x.id) || 0) > x.niveau) return null;
@@ -2202,7 +2363,7 @@ td .im{float:left;margin:0 10px 0 0}
     const files = {};
     for (const f of plan.files) files[f.file] = { ...f, genes: plan.genes[f.file], fin: derniereFin(depart, cat2, r.journal, prio, [f.file]) };
     const arrivee = simuler(depart, cat2, actions.filter((a) => a.t <= fin), Math.max(fin, depart.t) + 1e3).etat;
-    return { fin, minimum: Math.min(plan.minimum, fin), files, actions, journal: r.journal, etat: r.etat, depart, arrivee, essais: plan.essais, cree: depart.t };
+    return { fin, minimum: Math.min(plan.minimum, fin), files, actions, journal: r.journal, etat: r.etat, depart, arrivee, manque, essais: plan.essais, cree: depart.t };
   }
   function recevoir(depart, cat2, gains, dispo) {
     const unites2 = unitesDuSac(depart);
@@ -2218,6 +2379,7 @@ td .im{float:left;margin:0 10px 0 0}
         continue;
       }
       const max = g.expire ? Infinity : cat2.magie[g.objet].max || Infinity;
+      if ((depart.stock[g.objet] || []).reduce((n, l) => n + (l.expire === null ? l.nb : 0), 0) > max) continue;
       const place = Math.max(0, max - unites2.filter((u) => u.objet === g.objet && u.fin === Infinity).length);
       const direct = Math.min(place, g.nb);
       for (let i = 0; i < g.nb; i++) {
@@ -2343,62 +2505,6 @@ td .im{float:left;margin:0 10px 0 0}
     return { etat: r.etat, refus: r.refus, journal: r.journal };
   }
 
-  // src/donnees/reserves.js
-  var OR_ELIXIR = [1500, 3e3, 6e3, 12e3, 25e3, 45e3, 1e5, 225e3, 45e4, 85e4, 175e4, 2e6, 3e6, 4e6, 45e5, 5e6, 55e5, 6e6, 65e5, 7e6];
-  var HDV_OR = [1e3, 2500, 1e4, 5e4, 1e5, 3e5, 5e5, 75e4, 1e6, 15e5, 2e6, 2e6, 2e6, 3e6, 3e6, 4e6, 4e6, 5e6, 5e6];
-  var RESERVES = {
-    1000005: { Gold: OR_ELIXIR },
-    1000003: { Elixir: OR_ELIXIR },
-    1000024: { "Dark Elixir": [1e4, 17500, 4e4, 75e3, 14e4, 18e4, 22e4, 28e4, 33e4, 36e4, 39e4, 42e4, 45e4, 48e4] },
-    1000001: { Gold: HDV_OR, Elixir: HDV_OR, "Dark Elixir": [0, 0, 0, 0, 0, 0, 2500, 5e3, 1e4, 2e4, 2e4, 2e4, 2e4, 3e4, 3e4, 4e4, 4e4, 5e4, 5e4] }
-  };
-
-  // src/moteur/reserves.js
-  function capacites(objets) {
-    const c = { Gold: 0, Elixir: 0, "Dark Elixir": 0 };
-    for (const o2 of objets) {
-      const r = RESERVES[o2.id];
-      if (!r || !o2.niveau) continue;
-      for (const res of Object.keys(r)) {
-        c[res] += (o2.nb || 1) * r[res][Math.min(o2.niveau, r[res].length) - 1];
-      }
-    }
-    return c;
-  }
-  function suiviCapacites(objets, journal) {
-    const etapes3 = [{ t: -Infinity, c: capacites(objets) }];
-    const niv = objets.filter((o2) => RESERVES[o2.id]).map((o2) => ({ id: o2.id, niveau: o2.niveau, nb: o2.nb || 1, n: o2.n }));
-    for (const f of journal) {
-      if (f.type !== "fin" || !RESERVES[f.id]) continue;
-      const x = niv.find((o2) => o2.id === f.id && o2.niveau === f.vers - 1 && (f.exemplaire === void 0 || o2.n === f.exemplaire));
-      if (!x) continue;
-      x.niveau = f.vers;
-      etapes3.push({ t: f.t, c: capacites(niv) });
-    }
-    return (t) => {
-      let c = etapes3[0].c;
-      for (const e3 of etapes3) if (e3.t <= t) c = e3.c;
-      return c;
-    };
-  }
-
-  // src/moteur/remparts.js
-  function prochainRempart(objets, cat2, hdv, reductions, t) {
-    const max = cat2.niveauMax(REMPART, hdv);
-    const l = objets.filter((o2) => o2.id === REMPART && o2.nb > 0 && o2.niveau < max).sort((a, b2) => a.niveau - b2.niveau)[0];
-    if (!l) return null;
-    const p = cat2.amelioration(REMPART, l.niveau + 1, reductions, t);
-    return { de: l.niveau, vers: l.niveau + 1, nb: l.nb, cout: p.cout, coutPlein: p.coutPlein, anneaux: Math.max(1, Math.ceil(p.coutPlein / 1e6)), elixir: !!p.autreRes };
-  }
-  function enRemparts(r, mur, objets) {
-    if (!mur) return null;
-    if (r.objet === "Wall Ring") return r.nb / mur.anneaux;
-    const res = { Gold: "Gold", Elixir: "Elixir", "Rune of Gold": "Gold", "Rune of Elixir": "Elixir" }[r.objet];
-    if (!res || res === "Elixir" && !mur.elixir) return null;
-    const quantite = r.objet === res ? r.nb : r.nb * capacites(objets)[res];
-    return quantite / mur.cout;
-  }
-
   // src/moteur/sac.js
   var SAC_UTILE = [
     "Builder Potion",
@@ -2460,7 +2566,7 @@ td .im{float:left;margin:0 10px 0 0}
   }
 
   // src/moteur/recompenses.js
-  var J3 = 864e5;
+  var J4 = 864e5;
   var CONFORT = {
     gemmes: 1,
     medailles: 100,
@@ -2488,7 +2594,7 @@ td .im{float:left;margin:0 10px 0 0}
       const pas = [];
       for (const c of ctx.chaines) for (const p of c.pas) if (p.prio) pas.push({ cat: c.cat, s: p.plein * 86400 });
       pas.sort((a, b2) => b2.s - a.s);
-      files.push({ f, ctx, pas, fin: pas.length ? minimum(ctx, depart.t + 400 * J3) : 0 });
+      files.push({ f, ctx, pas, fin: pas.length ? minimum(ctx, depart.t + 400 * J4) : 0 });
     }
     const lente = files.filter((x) => x.f !== "animalerie").sort((a, b2) => b2.fin - a.fin)[0];
     const sac = {};
@@ -2612,7 +2718,7 @@ td .im{float:left;margin:0 10px 0 0}
   ];
 
   // src/moteur/dossier.js
-  var J4 = 864e5;
+  var J5 = 864e5;
   var RETARD = 5 * 6e4;
   var copie = (x) => JSON.parse(JSON.stringify(x));
   var entier = (n, max) => Math.min(max, Math.max(0, Math.round(Number(n) || 0)));
@@ -2675,7 +2781,7 @@ td .im{float:left;margin:0 10px 0 0}
       }
       if (v.fest && !Array.isArray(v.promos)) etat2.reglages.promos = v.fest.actif === false ? [] : [{ id: "festival", nom: "Festival", pourcent: v.fest.pourcent || 50, de: 0, fin: v.fest.fin || DEFAUT.promos[0].fin }];
       for (const k of FRIANDISES) if (g().sac[k] > 0) {
-        g().boite.push({ objet: k, nb: g().sac[k], expire: t + J4 });
+        g().boite.push({ objet: k, nb: g().sac[k], expire: t + J5 });
         delete g().sac[k];
       }
       const moins = v.moins || {};
@@ -2724,7 +2830,7 @@ td .im{float:left;margin:0 10px 0 0}
         medailles: Math.min(r.sac.medailles || 0, plafond(cat2, "medailles")),
         gemmes: r.sac.gemmes || 0,
         achats: r.achats,
-        indispos: nuits(r.nuit, t0, quand + 730 * J4).concat(r.absences),
+        indispos: nuits(r.nuit, t0, quand + 730 * J5).concat(r.absences),
         cumulPotions: "somme"
         // soupe et potion s'ajoutent (dit par l'utilisateur, le 28/12/2026)
       });
@@ -2732,7 +2838,7 @@ td .im{float:left;margin:0 10px 0 0}
     d.actuel = (quand) => etatActuel(d.depart(quand), cat2, etat2.faits, quand);
     d.exportLe = () => etat2.json ? JSON.parse(etat2.json).timestamp * 1e3 : 0;
     const nbSac = (x, k) => (x.stock[k] || []).reduce((n, l) => n + (l.expire === null ? l.nb : 0), 0);
-    const lots = (x, t) => Object.keys(x.stock).reduce((s, k) => s.concat(x.stock[k].filter((l) => l.expire !== null && l.expire > t && l.nb > 0).map((l) => ({ objet: k, nb: l.nb, expire: l.expire }))), []).sort((a, b2) => a.expire - b2.expire);
+    const lots2 = (x, t) => Object.keys(x.stock).reduce((s, k) => s.concat(x.stock[k].filter((l) => l.expire !== null && l.expire > t && l.nb > 0).map((l) => ({ objet: k, nb: l.nb, expire: l.expire }))), []).sort((a, b2) => a.expire - b2.expire);
     d.contenu = (t) => {
       let x = null;
       try {
@@ -2743,7 +2849,7 @@ td .im{float:left;margin:0 10px 0 0}
     };
     d.boite = (t) => {
       try {
-        return etat2.json ? lots(d.actuel(t).etat, t) : g().boite.filter((l) => l.expire > t);
+        return etat2.json ? lots2(d.actuel(t).etat, t) : g().boite.filter((l) => l.expire > t);
       } catch (y) {
         return [];
       }
@@ -2777,7 +2883,7 @@ td .im{float:left;margin:0 10px 0 0}
       noterFait({ type: "boite", lots: l, t });
     };
     d.recevoir = (x, expire, t, cle2) => {
-      const fin = expire || (FRIANDISES.includes(x.objet) ? t + J4 : 0);
+      const fin = expire || (FRIANDISES.includes(x.objet) ? t + J5 : 0);
       if (fin) {
         if (x.nb > 5 || d.boite(t).length >= 40) return "C’est trop pour ta boîte temporaire : vérifie le nombre.";
       } else if (x.objet === "medailles") {
@@ -2865,17 +2971,17 @@ td .im{float:left;margin:0 10px 0 0}
       const r = g();
       const l = [];
       const le = d.exportLe();
-      l.push({ cle: "export", etat: !le ? "manque" : t - le > J4 ? "vieux" : "ok", le });
-      l.push({ cle: "sac", etat: !r.vus.sac ? "manque" : t - r.vus.sac > 3 * J4 ? "vieux" : "ok", le: r.vus.sac || 0 });
-      l.push({ cle: "medailles", etat: !r.vus.medailles ? "manque" : t - r.vus.medailles > 7 * J4 ? "vieux" : "ok", le: r.vus.medailles || 0 });
-      l.push({ cle: "boite", etat: !r.vus.boite || t - r.vus.boite > J4 ? "vieux" : "ok", le: r.vus.boite || 0 });
+      l.push({ cle: "export", etat: !le ? "manque" : t - le > J5 ? "vieux" : "ok", le });
+      l.push({ cle: "sac", etat: !r.vus.sac ? "manque" : t - r.vus.sac > 3 * J5 ? "vieux" : "ok", le: r.vus.sac || 0 });
+      l.push({ cle: "medailles", etat: !r.vus.medailles ? "manque" : t - r.vus.medailles > 7 * J5 ? "vieux" : "ok", le: r.vus.medailles || 0 });
+      l.push({ cle: "boite", etat: !r.vus.boite || t - r.vus.boite > J5 ? "vieux" : "ok", le: r.vus.boite || 0 });
       const evt = (type) => d.ouverts(t).filter((x) => genre(x) === type);
       const reste = (type) => evt(type).reduce((n, x) => n + (x.des > t ? 0 : d.resteAPrendre(x)), 0);
       const passe2 = r.pass.fin <= t && (r.vus.pass || 0) < r.pass.fin;
       l.push({ cle: "pass", etat: passe2 ? "manque" : r.pass.actif && reste("pass") ? "faire" : "ok", reste: reste("pass"), le: r.vus.pass || 0 });
       const f = finDesJeux(t);
-      const connus = (r.vus.jeux || 0) >= f || r.evenements.some((x) => genre(x) === "jeux" && x.des >= f - 7 * J4);
-      l.push({ cle: "jeux", etat: reste("jeux") ? "faire" : !connus && t - f < 8 * J4 ? "manque" : "ok", reste: reste("jeux"), le: r.vus.jeux || 0 });
+      const connus = (r.vus.jeux || 0) >= f || r.evenements.some((x) => genre(x) === "jeux" && x.des >= f - 7 * J5);
+      l.push({ cle: "jeux", etat: reste("jeux") ? "faire" : !connus && t - f < 8 * J5 ? "manque" : "ok", reste: reste("jeux"), le: r.vus.jeux || 0 });
       return l;
     };
     d.repondrePass = (oui, pourcent2, t) => {
@@ -2902,15 +3008,19 @@ td .im{float:left;margin:0 10px 0 0}
         const { a } = l;
         let quand = t - a.t > RETARD ? t : Math.min(a.t, t);
         let tard = t - a.t > RETARD;
+        if (estMur(a)) {
+          quand = Math.min(a.t, t);
+          tard = false;
+        }
         if (o2.aTemps) {
           if (a.t > t) continue;
           quand = a.t;
           tard = false;
-        } else if (o2.heure) {
+        } else if (o2.heure && !estMur(a)) {
           if (!/^\d\d:\d\d/.test(o2.heure)) continue;
           const x = new Date(a.t);
           x.setHours(+o2.heure.slice(0, 2), +o2.heure.slice(3, 5), 0, 0);
-          if (x.getTime() < a.t - J4 / 2) x.setDate(x.getDate() + 1);
+          if (x.getTime() < a.t - J5 / 2) x.setDate(x.getDate() + 1);
           quand = Math.max(etat2.plan.cree, Math.min(t, x.getTime()));
           if (Math.abs(quand - a.t) < 6e4 && a.t <= t) quand = a.t;
           tard = true;
@@ -2928,8 +3038,8 @@ td .im{float:left;margin:0 10px 0 0}
       }
       etat2.faits.sort((x, y) => x.t - y.t || x.ligne - y.ligne);
     };
-    d.depasse = (t) => !!etat2.plan && etat2.plan.lignes.some((l) => etat2.coches[l.i] ? etat2.coches[l.i] !== true : t - l.a.t > RETARD);
-    d.enRetard = (t) => etat2.plan ? etat2.plan.lignes.filter((l) => !etat2.coches[l.i] && t - l.a.t > RETARD) : [];
+    d.depasse = (t) => !!etat2.plan && etat2.plan.lignes.some((l) => etat2.coches[l.i] ? etat2.coches[l.i] !== true : !estMur(l.a) && t - l.a.t > RETARD);
+    d.enRetard = (t) => etat2.plan ? etat2.plan.lignes.filter((l) => !etat2.coches[l.i] && !estMur(l.a) && t - l.a.t > RETARD) : [];
     d.lire = (texte2, t) => {
       const garde2 = copie(etat2);
       try {
@@ -2943,14 +3053,14 @@ td .im{float:left;margin:0 10px 0 0}
             for (const k of SAC) g().sac[k] = nbSac(avant2, k);
             g().sac.medailles = avant2.medailles;
             g().sac.gemmes = avant2.gemmes;
-            g().boite = lots(avant2, quand);
+            g().boite = lots2(avant2, quand);
             g().achats = { ...avant2.achats };
           } catch (y) {
             avant2 = null;
           }
         }
         etat2.json = texte2.trim();
-        etat2.faits = garde2.json ? etat2.faits.filter((f) => f.t > quand) : [];
+        etat2.faits = garde2.json ? etat2.faits.filter((f) => f.t > quand + (estMur(f) ? 999 : 0)) : [];
         const { refus } = d.actuel(t);
         etat2.faits = etat2.faits.filter((f) => !refus.some((x) => x.action === f));
         const constat2 = plan && avant2 && quand > plan.cree ? d.constater(plan, coches, avant2, d.depart(t), quand) : null;
@@ -2973,13 +3083,14 @@ td .im{float:left;margin:0 10px 0 0}
       const neuf = {};
       const cle2 = (id, v) => `${id}:${v}`;
       for (const o2 of apres.objets) {
+        if (o2.id === REMPART) continue;
         const v = o2.niveau + (o2.occupe ? 1 : 0);
         for (let n = v; n > 0 && nb(apres, o2.id, n) > nb(avant2, o2.id, n); n--) neuf[cle2(o2.id, n)] = nb(apres, o2.id, n) - nb(avant2, o2.id, n);
       }
       const r = { faits: [], pas: [], enPlus: [], objets: [] };
       for (const l of plan.lignes) {
         const { a } = l;
-        if (coches[l.i] || a.t > quand) continue;
+        if (coches[l.i] || a.t > quand || estMur(a)) continue;
         if (a.type === "lancer") {
           const k = cle2(a.id, a.de + 1);
           if (neuf[k] > 0) {
@@ -3025,7 +3136,7 @@ td .im{float:left;margin:0 10px 0 0}
       const { etat: depart, refus } = d.actuel(t);
       const gains = d.choisir(depart, t);
       const ancien = etat2.plan;
-      const r = yield* optimiser(depart, cat2, { essais: o2.essais, graine: o2.graine || 1, lot: o2.lot, genes: o2.zero ? void 0 : ancien ? ancien.genes : o2.genes, gains });
+      const r = yield* optimiser(depart, cat2, { essais: o2.essais, graine: o2.graine || 1, lot: o2.lot, deja: d.dejaDepense(t), genes: o2.zero ? void 0 : ancien ? ancien.genes : o2.genes, gains });
       const vieux = d.ancienPlan(depart, t);
       if (vieux && avant(note(vieux), note(r))) return { r: vieux, refus, garde: true, essais: r.essais };
       return { r, refus, garde: false, essais: r.essais };
@@ -3033,7 +3144,7 @@ td .im{float:left;margin:0 10px 0 0}
     d.ancienPlan = (depart, t) => {
       const p = etat2.plan;
       if (!p || p.version !== version) return null;
-      const reste = p.lignes.filter((l) => !etat2.coches[l.i]);
+      const reste = p.lignes.filter((l) => !etat2.coches[l.i] && !(estMur(l.a) && l.a.t < t - 6e4));
       if (reste.some((l) => l.a.t < t - 6e4)) return null;
       const actions = [];
       for (const { a } of reste) {
@@ -3041,7 +3152,15 @@ td .im{float:left;margin:0 10px 0 0}
         if (a.cle && (!x || x.pris)) continue;
         actions.push(a.t < depart.t ? { ...a, t: depart.t } : a);
       }
-      return rejouer(depart, cat2, actions, p);
+      return rejouer(depart, cat2, actions, p, void 0, d.dejaDepense(t));
+    };
+    d.dejaDepense = (t) => {
+      const debut = new Date(t).setHours(0, 0, 0, 0);
+      return etat2.faits.reduce((s, f) => {
+        if (f.type !== "lancer" || f.t < debut || f.t > t) return s;
+        const p = cat2.amelioration(f.id, f.de + 1, d.reductions(), f.t);
+        return p && p.res !== "Dark Elixir" ? s + p.cout * (f.nb || 1) : s;
+      }, 0);
     };
     const note = (r) => [r.fin, ...["ouvrier", "labo", "animalerie"].map((k) => r.files[k] ? r.files[k].fin : 0)];
     const avant = (a, b2) => {
@@ -3053,10 +3172,10 @@ td .im{float:left;margin:0 10px 0 0}
   }
   function changements(vieux, coches, neuf, jusque) {
     const cle2 = (a) => `${a.type}:${a.id || ""}:${a.de === void 0 ? "" : a.de}:${a.objet || ""}:${a.assistant || ""}`;
-    const reste = vieux.lignes.filter((l) => !coches[l.i] && l.a.t < jusque);
+    const reste = vieux.lignes.filter((l) => !coches[l.i] && !estMur(l.a) && l.a.t < jusque);
     const r = { ajoutes: [], retires: [], bouges: [] };
     for (const l of neuf.lignes) {
-      if (l.a.t >= jusque) continue;
+      if (l.a.t >= jusque || estMur(l.a)) continue;
       const i = reste.findIndex((x) => cle2(x.a) === cle2(l.a));
       if (i < 0) {
         r.ajoutes.push(l);
@@ -3070,8 +3189,8 @@ td .im{float:left;margin:0 10px 0 0}
   }
 
   // src/moteur/phrase.js
-  var H3 = 36e5;
-  var J5 = 24 * H3;
+  var H4 = 36e5;
+  var J6 = 24 * H4;
   var MOTS = [
     ["Loot Cart Lolly", /lolly|sucette|chariot/],
     ["Book of Everything", /livre.*(universel|de tout)/],
@@ -3123,7 +3242,7 @@ td .im{float:left;margin:0 10px 0 0}
     const i = s.search(/\d{1,3} ?(j(ours?)?\b|h|m(in|n)?\b)/);
     if (i < 0) return 0;
     const r = m.exec(s.slice(i));
-    return ((+r[1] || 0) * 24 + (+r[2] || 0)) * H3 + ((+r[3] || 0) + (+r[4] || 0)) * 6e4;
+    return ((+r[1] || 0) * 24 + (+r[2] || 0)) * H4 + ((+r[3] || 0) + (+r[4] || 0)) * 6e4;
   }
   function dateDans(s, t, apres, heureParDefaut = 8) {
     const d = new Date(t);
@@ -3136,7 +3255,7 @@ td .im{float:left;margin:0 10px 0 0}
       d.setMonth(mois, +q[1]);
       jour = true;
       reste = s.replace(q[0], " ");
-      if (d.getTime() < apres - 180 * J5) d.setFullYear(d.getFullYear() + 1);
+      if (d.getTime() < apres - 180 * J6) d.setFullYear(d.getFullYear() + 1);
     } else if (/apres.?demain/.test(s)) {
       d.setDate(d.getDate() + 2);
       jour = true;
@@ -3147,7 +3266,7 @@ td .im{float:left;margin:0 10px 0 0}
       const n = /\ble (\d{1,2})\b(?! ?[h:])/.exec(s);
       if (n && +n[1] >= 1 && +n[1] <= 31) {
         d.setDate(+n[1]);
-        if (d.getTime() < apres - 12 * H3) d.setMonth(d.getMonth() + 1, +n[1]);
+        if (d.getTime() < apres - 12 * H4) d.setMonth(d.getMonth() + 1, +n[1]);
         jour = true;
         reste = s.replace(n[0], " ");
       }
@@ -3178,7 +3297,7 @@ td .im{float:left;margin:0 10px 0 0}
     if (pc && +pc[1] > 0 && +pc[1] <= 90) {
       const dans = /(pendant|dans|encore|dure)/.exec(s);
       const du = /\b(du|de|des|a partir de)\b (.*?)\b(au|jusqu.*)\b/.exec(s.replace(pc[0], ""));
-      let de = du ? dateDans(du[2].replace(/^(\d{1,2})$/, "le $1").replace(/^(\d{1,2}) /, "le $1 "), t, t - J5) : 0;
+      let de = du ? dateDans(du[2].replace(/^(\d{1,2})$/, "le $1").replace(/^(\d{1,2}) /, "le $1 "), t, t - J6) : 0;
       const apres = s.replace(pc[0], "").split(/jusqu'?a?u?|\bau\b|\bavant\b/);
       const fin = apres.length > 1 ? dateDans(` ${apres[apres.length - 1].trim().replace(/^(\d{1,2})$/, "le $1")}`, t, Math.max(t, de)) : dans ? t + dureeDans(s.slice(dans.index)) : 0;
       if (de <= t) de = 0;
@@ -3190,12 +3309,12 @@ td .im{float:left;margin:0 10px 0 0}
       let de = 0;
       let a = 0;
       if (m) {
-        de = dateDans(quel + m[1], t, quel ? 0 : t - 12 * H3);
+        de = dateDans(quel + m[1], t, quel ? 0 : t - 12 * H4);
         a = dateDans(quel + m[2], t, 0);
-        while (a <= de) a += J5;
+        while (a <= de) a += J6;
         if (a <= t) {
-          de += J5;
-          a += J5;
+          de += J6;
+          a += J6;
         }
       } else {
         const u = /jusqu'?a?u? ?(.*)$/.exec(s);
@@ -3250,7 +3369,7 @@ td .im{float:left;margin:0 10px 0 0}
   var e = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   var REMPLACE = { gemmes: "gemme", "Research Potion": "1000007", 93e6: "apprenti", 93000001: "assistant" };
   var image = (cle2, petite) => `<i class="im${petite ? " p" : ""} i-${String(REMPLACE[cle2] || cle2).replace(/ /g, "-")}" aria-hidden="true"></i>`;
-  var VERSION_PLAN = 6;
+  var VERSION_PLAN = 7;
   var CATS = ["heros", "familier", "troupe", "siege", "sort"];
   function niveauxPrevus(r, cat2) {
     const hdv = r.depart.niv.hdv;
@@ -3267,14 +3386,14 @@ td .im{float:left;margin:0 10px 0 0}
     const lignes = r.actions.map((a, i) => {
       const l = { a, i };
       if (a.type === "lancer") {
-        const j = faits.find((x) => !x.vu && x.t === a.t && x.id === a.id && x.exemplaire === a.exemplaire);
+        const j = faits.find((x) => !x.vu && x.t === a.t && x.id === a.id && x.de === a.de && x.exemplaire === a.exemplaire);
         j.vu = true;
         const f = fins.find((x) => !x.vu && x.id === a.id && x.vers === a.de + 1 && x.t >= a.t && (a.exemplaire === void 0 || x.exemplaire === a.exemplaire));
         if (f) f.vu = true;
         Object.assign(l, { cout: j.fait.cout, res: j.fait.res, duree: j.fait.duree, fin: f ? f.t : null, apport: apport(cat2, a.id, a.de + 1).texte, cap: capacite(a.t)[j.fait.res] });
-        if (cat2.objet(a.id).file === "ouvrier") {
-          const mur = prochainRempart(r.depart.objets, cat2, r.depart.niv.hdv, r.depart.reductions, a.t);
-          if (mur) l.mur = { de: mur.de, vers: mur.vers, cout: mur.cout, elixir: mur.elixir };
+        if (estMur(a)) {
+          const c = capacite(a.t);
+          l.cap = c.Gold + c.Elixir;
         }
       }
       return l;
@@ -3289,6 +3408,7 @@ td .im{float:left;margin:0 10px 0 0}
       minimum: r.minimum,
       cree: r.cree,
       essais: r.essais,
+      remparts: { ...resteRemparts(r.depart.objets, cat2, r.depart.niv.hdv), manque: r.manque || 0 },
       files: Object.keys(r.files).map((k) => ({ file: k, fin: r.files[k].fin, perdu: r.files[k].perdu })),
       genes: Object.keys(r.files).reduce((s, k) => {
         s[k] = r.files[k].genes;
@@ -3302,6 +3422,7 @@ td .im{float:left;margin:0 10px 0 0}
     const m = !a.objet ? "" : cat2.magie[a.objet] ? cat2.magie[a.objet].nom : { medailles: "médailles de ligue", gemmes: "gemmes" }[a.objet];
     const cible = o2 ? `${o2.nom} ${a.de + 1}` : "";
     const fois = nb > 1 ? `${nb} × ` : "";
+    if (estMur(a)) return [a.id, `Monte <b>${a.nb} rempart${a.nb > 1 ? "s" : ""} au niveau ${a.de + 1}</b>`, `${nombre(l.cout / a.nb)} chacun, ${nombre(l.cout)} en tout, en or ou en élixir<br>Pose ce que tu peux, puis relance ton ouvrier sans attendre. Coche seulement si tout est posé : sinon, ton prochain export recomptera le reste.`];
     if (a.type === "lancer") {
       const qui = a.gobelin ? "au gobelin, 1 gemme" : { ouvrier: "ouvrier", labo: "laboratoire", animalerie: "animalerie" }[o2.file];
       return [a.id, `Lance ${fois}<b>${e(cible)}</b>`, `${nombre(l.cout * nb)} ${RES_COURT[l.res]}, ${qui}<br>${duree(l.duree)}${l.fin ? `, finit ${e(dateHeure(minute2(l.fin), t0))}` : ""}${l.apport ? `<br>${e(l.apport)}` : ""}${l.cap && l.cout > l.cap ? `<br><b class="trop">Trop cher pour tes réserves : ${nombre(l.cap)} ${RES_COURT[l.res]} au maximum. Monte d’abord une réserve.</b>` : ""}`];
@@ -3340,19 +3461,16 @@ td .im{float:left;margin:0 10px 0 0}
     const d = new Date(t);
     return `${`0${d.getHours()}`.slice(-2)}:${`0${d.getMinutes()}`.slice(-2)}`;
   };
-  function rappelRemparts(toutes, g, faits, court) {
-    const l = g.actes.reduce((s, x) => s.concat(x.l), []).find((x) => x.mur && !faits[x.i]);
-    if (!l) return "";
+  function rappelRemparts(toutes, g, faits) {
+    if (!g.actes.some((x) => x.l.some((l) => estMur(l.a) && !faits[l.i]))) return "";
     const garder = {};
-    for (const x of toutes) if (x.cout && !faits[x.i] && x.a.t >= g.t - 6e4 && x.a.t < g.t + 36e5) garder[x.res] = (garder[x.res] || 0) + x.cout;
+    for (const x of toutes) if (x.cout && !estMur(x.a) && !faits[x.i] && x.a.t >= g.t - 6e4 && x.a.t < g.t + 36e5) garder[x.res] = (garder[x.res] || 0) + x.cout;
     const g1 = Object.keys(garder).map((k) => `${nombre(garder[k])} ${RES_COURT[k]}`).join(", ").replace(/, ([^,]*)$/, " et $1");
-    const reste = g1 ? ` Garde ${g1} pour l’heure qui vient.` : "";
-    if (court) return `<p class="mur"><b>D’abord ton surplus dans les remparts.</b>${reste}</p>`;
-    return `<p class="mur"><b>D’abord ton surplus dans les remparts.</b> Or${l.mur.elixir ? " ou élixir" : ""} en trop : niveau ${l.mur.de} → ${l.mur.vers}, ${nombre(l.mur.cout)} chacun, tant que l’ouvrier est libre.${reste}</p>`;
+    return `<p class="mur"><b>D’abord les remparts</b>, tant que l’ouvrier est libre.${g1 ? ` Garde ${g1} pour l’heure qui vient.` : ""}</p>`;
   }
   function tropEnsemble(g, faits) {
     const total = {};
-    for (const x of g.actes) for (const l of x.l) if (l.cout && !faits[l.i]) {
+    for (const x of g.actes) for (const l of x.l) if (l.cout && !estMur(l.a) && !faits[l.i]) {
       const k = total[l.res] = total[l.res] || { s: 0, n: 0, cap: l.cap, max: 0 };
       k.s += l.cout;
       k.n += 1;
@@ -3365,13 +3483,8 @@ td .im{float:left;margin:0 10px 0 0}
     return l.a.id !== void 0 ? cat2.objet(l.a.id).file : PAR_OBJET[l.a.objet] || "";
   }
   function dessiner(lignes, cat2, faits, maintenant, rappel) {
-    let dernier = -Infinity;
     return etapes2(lignes).map((g) => {
-      let mur = "";
-      if (rappel && g.t - dernier >= 36e5) {
-        mur = rappelRemparts(lignes, g, faits, dernier > 0);
-        if (mur) dernier = g.t;
-      }
+      const mur = rappel ? rappelRemparts(lignes, g, faits) : "";
       const actes = g.actes.map((x) => {
         const ids = x.l.concat(x.usage || []).map((l) => l.i).sort((p, q) => p - q);
         const fait = ids.every((i) => faits[i]);
@@ -3387,7 +3500,7 @@ td .im{float:left;margin:0 10px 0 0}
         }
         return `<label class="acte ${classe(x.l[0], cat2)}${fait ? " fait" : ""}">${image(im)}<span class="txt">${titre}<small>${detail}</small></span><input type="checkbox" data-i="${ids.join(",")}"${fait ? " checked" : ""}></label>${reelle ? `<label class="reelle">Faite à <input type="time" data-h="${ids.join(",")}" value="${heureChamp(reelle)}"></label><button type="button" class="second petit atemps" data-atemps="${ids.join(",")}">Non, je l’ai faite à temps</button>` : ""}`;
       }).join("");
-      const tard = maintenant - g.t > 6e5 && g.actes.some((x) => x.l.concat(x.usage || []).some((l) => !faits[l.i]));
+      const tard = maintenant - g.t > 6e5 && g.actes.some((x) => x.l.concat(x.usage || []).some((l) => !faits[l.i] && !estMur(l.a)));
       return `<div class="etape${tard ? " tard" : ""}"><time>${heure(g.t)}</time><div>${mur}${tropEnsemble(g, faits)}${actes}</div></div>`;
     }).join("");
   }
@@ -3398,7 +3511,7 @@ td .im{float:left;margin:0 10px 0 0}
     const fin = nuit ? nuit.de : debut + 15 * 36e5;
     return { debut, fin, reveil: nuit ? nuit.a : fin, suite: (nuit ? nuit.a : fin) + 4 * 36e5 };
   }
-  var NOM_FILE = { ouvrier: ["Ouvriers", "défenses, pièges et héros"], labo: ["Labo", "tes priorités"], animalerie: ["Animalerie", "tes 4 familiers prioritaires, n’empêche pas l’HDV"] };
+  var NOM_FILE = { ouvrier: ["Ouvriers", "bâtiments, pièges et héros"], labo: ["Labo", "tes priorités"], animalerie: ["Animalerie", "tes 4 familiers au niveau 12, n’empêche pas l’HDV"] };
   var deuxBoutons = (l) => `<button type="button" class="petit" data-atemps="${l.map((x) => x.i).join(",")}">J’ai tout fait à temps</button><button type="button" class="petit second" data-retard="oui">Je suis en retard</button>`;
   var jourLong = (t) => {
     const d = new Date(t).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
@@ -3420,13 +3533,14 @@ td .im{float:left;margin:0 10px 0 0}
     const controle2 = nuit.length ? `<p class="nuit-b"><b>Cette nuit :</b> ${nuit.map((f) => `${e(f.nom)} ${f.vers} finit à ${heure(minute2(f.t))}`).join(", ")}. ${duree(perdu)} d’attente avant ton réveil, c’est le moins mauvais choix trouvé.</p>` : '<p class="nuit-b"><b>Cette nuit :</b> rien ne s’arrête, tout continue jusqu’à ton réveil.</p>';
     const besoin = { Gold: 0, Elixir: 0, "Dark Elixir": 0 };
     const caps = {};
-    for (const l of restantes) if (l.a.type === "lancer" && !faits[l.i]) {
+    for (const l of restantes) if (l.a.type === "lancer" && !estMur(l.a) && !faits[l.i]) {
       besoin[l.res] += l.cout;
       caps[l.res] = caps[l.res] || l.cap;
     }
     const ressources = Object.keys(besoin).filter((k) => besoin[k]).map((k) => `<li>${image(k, true)}${nombre(besoin[k])} ${RES_COURT[k]}${caps[k] && besoin[k] > caps[k] ? " <small>(plus que tes réserves, donc en plusieurs fois)</small>" : ""}</li>`).join("");
+    const murs = restantes.filter((l) => estMur(l.a) && !faits[l.i]).reduce((s, l) => s + l.cout, 0);
     const decale = Object.keys(faits).some((i) => faits[i] !== true);
-    const tard = restantes.some((l) => !faits[l.i] && maintenant - l.a.t > 6e5);
+    const tard = restantes.some((l) => !faits[l.i] && !estMur(l.a) && maintenant - l.a.t > 6e5);
     const files = ["ouvrier", "labo", "animalerie"].filter((f) => restantes.concat(demain).some((l) => classe(l, cat2) === f));
     const legende = files.length > 1 ? `<p class="legende">${files.map((f) => `<span><i style="background:var(--${f})"></i>${NOM_FILE[f][0]}</span>`).join(" ")}</p>` : "";
     const jour = `${tard ? '<p class="alerte">Des actions prévues ne sont pas cochées. Coche celles que tu as faites. Déjà faites à l’heure prévue, mais pas cochées ? Touche « J’ai tout fait à temps ».</p>' + deuxBoutons(plan.lignes.filter((l) => !faits[l.i] && l.a.t < maintenant || faits[l.i] && faits[l.i] !== true)) : decale ? '<p class="alerte">Tu as fait une action plus tard que prévu : la suite est à refaire.</p>' + deuxBoutons(plan.lignes.filter((l) => faits[l.i] && faits[l.i] !== true)) : ""}
@@ -3441,7 +3555,16 @@ td .im{float:left;margin:0 10px 0 0}
       return `<li><b>${l.length} × ${e(cat2.magie[o2].nom)}</b> pour ${nombre(l.reduce((s, x) => s + x.prix, 0))} médailles, ${a === b2 ? e(a) : `entre ${e(a)} et ${e(b2)}`}</li>`;
     });
     for (const l of plan.lignes) if ((l.a.type === "livre" || l.a.type === "marteau") && !faits[l.i]) c.push(`<li><b>${e(cat2.magie[l.a.objet].nom)}</b> à utiliser ${e(dateHeure(minute2(l.a.t), maintenant))}, sur ${e(cat2.objet(l.a.id).nom)} ${l.a.de + 1}</li>`);
-    const conseils = `${ressources ? `<p><b>Ressources à avoir aujourd’hui</b></p><ul class="sans">${ressources}</ul>` : ""}
+    const m = plan.remparts;
+    const parJour = {};
+    for (const l of plan.lignes) if (estMur(l.a) && !faits[l.i]) {
+      const k = jourLong(l.a.t);
+      (parJour[k] = parJour[k] || { nb: 0, cout: 0 }).nb += l.a.nb;
+      parJour[k].cout += l.cout;
+    }
+    const noms = Object.keys(parJour);
+    const mur = m && noms.length ? `<p><b>Remparts</b></p><p>Il reste ${nombre(noms.reduce((s, k) => s + parJour[k].nb, 0))} niveaux à monter, soit ${nombre(noms.reduce((s, k) => s + parJour[k].cout, 0))} en or ou en élixir. Plus de remparts pendant les réductions et les jours de petits chantiers.</p><ul>${noms.slice(0, 7).map((k) => `<li>${e(k)} : <b>${parJour[k].nb}</b>, ${nombre(parJour[k].cout)}</li>`).join("")}</ul>${m.manque ? `<p class="note trop">${nombre(m.manque)} niveaux ne rentrent pas dans le plan : trop peu de moments avec un ouvrier libre.</p>` : ""}` : "";
+    const conseils = `${ressources || murs ? `<p><b>Ressources à avoir aujourd’hui</b></p><ul class="sans">${ressources}${murs ? `<li>${image(1000010, true)}${nombre(murs)} or ou élixir, pour les remparts</li>` : ""}</ul>` : ""}${mur}
     ${c.length ? `<p><b>Boutique et objets magiques</b></p><ul>${c.join("")}</ul>` : "<p>Aucun achat à faire.</p>"}`;
     const groupes = [];
     for (const l of plan.lignes) {
@@ -4139,8 +4262,8 @@ td .im{float:left;margin:0 10px 0 0}
   var NOMS3 = { sac: "ton sac", boutique: "la boutique de la ligue", pass: "les récompenses du pass", jeux: "les récompenses des jeux de clan", boite: "ta boîte temporaire", village: "ton village" };
   var EVT = { pass: "Pass or", jeux: "Jeux de clan" };
   var RESERVES2 = ["Gold", "Elixir", "Dark Elixir"];
-  var J6 = 864e5;
-  var heurePrise = (f, t) => f.lastModified > t - J6 && f.lastModified <= t ? f.lastModified : t;
+  var J7 = 864e5;
+  var heurePrise = (f, t) => f.lastModified > t - J7 && f.lastModified <= t ? f.lastModified : t;
   function ouvrir2(fichier) {
     return new Promise((ok, non) => {
       const u = URL.createObjectURL(fichier);
@@ -4560,7 +4683,7 @@ td .im{float:left;margin:0 10px 0 0}
   var boutons = (bloques) => {
     for (const id of ["b-retard", "b-sans", "b-mieux"]) $2(id).disabled = bloques;
   };
-  var finDuJour = (t) => journee(nuits(etat.reglages.nuit, t - J4, t + 4 * J4), t).fin;
+  var finDuJour = (t) => journee(nuits(etat.reglages.nuit, t - J5, t + 4 * J5), t).fin;
   function demanderSac() {
     const t = Date.now();
     if (!D.demanderMedailles(t)) return false;
@@ -4699,7 +4822,7 @@ td .im{float:left;margin:0 10px 0 0}
     document.querySelectorAll("#p-niveaux details").forEach((d) => {
       plies[d.dataset.niveaux] = d.open;
     });
-    const p = afficherPlan(etat.plan, cat, etat.coches, nuits(etat.reglages.nuit, t - J4, t + 4 * J4), t, hdvFait());
+    const p = afficherPlan(etat.plan, cat, etat.coches, nuits(etat.reglages.nuit, t - J5, t + 4 * J5), t, hdvFait());
     $2("p-cle").innerHTML = p.tete;
     $2("p-jour").innerHTML = p.jour + rappels(t);
     $2("p-conseils").innerHTML = p.conseils;
@@ -4717,7 +4840,7 @@ td .im{float:left;margin:0 10px 0 0}
     const h = [];
     const b2 = D.boite(t).filter((l) => !ACCELERE(l.objet));
     if (b2.length) h.push(`<h3>À utiliser avant de les perdre</h3>${b2.map((l) => `<div class="rappel">${image(l.objet)}<div>${l.nb > 1 ? `${l.nb} × ` : ""}<b>${e2(nomObjet(l.objet))}</b>, avant ${e2(dateHeure(l.expire, t))}<small>${e2(UTILITE[l.objet] || "")}. N’accélère aucun chantier.${FRIANDISES.includes(l.objet) ? " Sinon il se lance tout seul à ta connexion suivante." : " Ensuite, il est perdu."}</small></div></div>`).join("")}`);
-    const choix = D.choisis().filter((x) => x.des < t + J4 && !ACCELERE(x.objet) && x.objet !== "medailles");
+    const choix = D.choisis().filter((x) => x.des < t + J5 && !ACCELERE(x.objet) && x.objet !== "medailles");
     const noms = choix.map((x) => x.evt).filter((x, i, l) => l.indexOf(x) === i);
     for (const id of noms) {
       const l = choix.filter((x) => x.evt === id);
@@ -4768,7 +4891,7 @@ td .im{float:left;margin:0 10px 0 0}
   var surIphone = () => /iP(hone|ad|od)/.test(navigator.userAgent) || /Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1;
   function ajouterRappels() {
     const t = Date.now();
-    const l = etat.plan ? aRappeler(etat.plan, cat, etat.coches, nuits(etat.reglages.nuit, t - J4, t + 4 * J4), t) : [];
+    const l = etat.plan ? aRappeler(etat.plan, cat, etat.coches, nuits(etat.reglages.nuit, t - J5, t + 4 * J5), t) : [];
     if (!l.length) {
       $2("r-dit").textContent = "Plus rien à faire d’ici ton réveil : aucun rappel à ajouter.";
       return;
@@ -4883,7 +5006,7 @@ td .im{float:left;margin:0 10px 0 0}
     boite: (t) => `${exemple("boite")}<label class="bouton" for="l-fichiers">Envoyer la capture</label>
     ${D.boite(t).length ? `<ul class="objets bo">${D.boite(t).map((l, i) => `<li>${image(l.objet, true)}<span>${l.nb > 1 ? `${l.nb} × ` : ""}${e2(nomObjet(l.objet))}<small>jusqu’à ${e2(dateHeure(l.expire, t))}</small></span><button type="button" class="oter" data-boite="${i}" aria-label="Utilisé ou perdu">✕</button></li>`).join("")}</ul>` : "<p>Rien dedans pour l’instant.</p>"}
     <button type="button" class="second" data-ok="boite">${D.boite(t).length ? "C’est toujours juste" : "Je confirme : rien dedans"}</button>
-    <details><summary>Ajouter un objet à la main</summary><label>Objet <select id="a-objet">${TEMPORAIRES.map((k) => `<option value="${e2(k)}">${e2(nomObjet(k))}</option>`).join("")}</select></label><label>Expire le <input type="datetime-local" id="a-fin" value="${versChamp(t + J4)}"></label><button type="button" class="second" data-ajout="boite">Ajouter</button></details>`,
+    <details><summary>Ajouter un objet à la main</summary><label>Objet <select id="a-objet">${TEMPORAIRES.map((k) => `<option value="${e2(k)}">${e2(nomObjet(k))}</option>`).join("")}</select></label><label>Expire le <input type="datetime-local" id="a-fin" value="${versChamp(t + J5)}"></label><button type="button" class="second" data-ajout="boite">Ajouter</button></details>`,
     pass: (t) => {
       const p = etat.reglages.pass;
       const fini = p.fin <= t;
@@ -5032,7 +5155,7 @@ td .im{float:left;margin:0 10px 0 0}
         return;
       }
       if (des > t) {
-        if (fin || FRIANDISES.includes(x.objet)) x.expire = fin || des + J4;
+        if (fin || FRIANDISES.includes(x.objet)) x.expire = fin || des + J5;
         D.ajouterEvenement({ nom: nomRecompense(x), des, limite: fin || null, paliers: [{ options: [x] }] }, t);
         change(`${nomRecompense(x)} : prévu à partir de ${dateHeure(des, t)}.`);
       } else {
