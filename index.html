@@ -189,6 +189,10 @@ td small{display:block;color:var(--doux);font-size:13px;white-space:normal}
 td .im{float:left;margin:0 10px 0 0}
 .pt{display:inline-block;width:10px;height:10px;border-radius:50%;margin-left:6px;background:#e0a800}
 .pt.elixir{background:#c32fae}.pt.noir{background:#463060}
+.potions,.potions ul{list-style:none;margin:0;padding:0}
+.potions>li{display:grid;grid-template-columns:34px minmax(0,1fr);padding:8px 0;font-size:15px}
+.potions p{margin:2px 0 0}
+.potions ul li{padding:2px 0;font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -229,6 +233,7 @@ td .im{float:left;margin:0 10px 0 0}
         <button id="b-rappels" type="button">Ajouter les rappels</button>
         <p id="r-dit" role="status"></p>
         <p class="note">À faire une seule fois par jour, le matin : sinon les rappels sont en double. Si ton plan change dans la journée, supprime les anciens rappels du calendrier : ils commencent tous par « COC ».</p></details>
+      <div id="p-potions"></div>
       <div id="p-suite"></div>
       <details class="pli"><summary>Achats et objets à utiliser</summary><div id="p-conseils"></div></details>
       <details class="pli"><summary>Mes niveaux le jour de l’HDV suivant</summary><div id="p-niveaux"></div></details>
@@ -4369,7 +4374,28 @@ td .im{float:left;margin:0 10px 0 0}
     const [de, a] = [b2.t, b2.a].map((x) => premier(new Date(x).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })));
     return `<p>Tes anneaux : ${b2.nb} servent à monter ${b2.murs} rempart${b2.murs > 1 ? "s" : ""}, ${de === a ? `le ${e(de)}` : `entre le ${e(de)} et le ${e(a)}`}. Ils t’épargnent ${nombre(b2.vaut)} d’or ou d’élixir.${b2.attend ? " Garde-les jusque-là : les réductions baissent le prix en or, pas le nombre d’anneaux." : ""}</p>`;
   }
-  function afficherPlan(plan, cat2, faits, nuits2, maintenant, hdv) {
+  var POTIONS2 = ["Builder Potion", "Research Potion", "Pet Potion"];
+  function listePotions(plan, cat2, faits, maintenant, sac) {
+    const dates = {};
+    for (const l of plan.lignes) {
+      if (l.a.type !== "potion" || faits[l.i]) continue;
+      const d = dates[l.a.objet] = dates[l.a.objet] || [];
+      const t = minute2(l.a.t);
+      const der = d[d.length - 1];
+      if (der && der.t === t) der.nb++;
+      else d.push({ t, nb: 1 });
+    }
+    const point = (x) => `<li>${e(dateHeure(x.t, maintenant))}${x.nb > 1 ? `, ${x.nb} à la suite` : ""}${x.t < maintenant - 6e5 ? " <small>(pas encore cochée)</small>" : ""}</li>`;
+    return `<h2 class="espace">Potions à utiliser</h2><ul class="potions">${POTIONS2.concat(Object.keys(dates).filter((o2) => !POTIONS2.includes(o2))).map((o2) => {
+      const d = dates[o2] || [];
+      const nb = d.reduce((s, x) => s + x.nb, 0);
+      const reste = d.slice(3);
+      const ai = sac ? sac(o2) : 0;
+      const vide = ai ? `Tu en as ${nombre(ai)}, ce plan ne s’en sert pas.` : "Aucune prévue dans ce plan.";
+      return `<li>${image(o2, true)}<div><b>${e(cat2.magie[o2].nom)}</b>${nb ? ` <small>${nombre(nb)} au total</small><ul>${d.slice(0, 3).map(point).join("")}</ul>` : `<p>${vide}</p>`}${reste.length ? `<details data-potion="${e(o2)}"><summary>${reste.length > 1 ? `Les ${reste.length} autres dates` : "Une autre date"}</summary><ul>${reste.map(point).join("")}</ul></details>` : ""}</div></li>`;
+    }).join("")}</ul>`;
+  }
+  function afficherPlan(plan, cat2, faits, nuits2, maintenant, hdv, sac) {
     const j = journee(nuits2, maintenant);
     const jours2 = Math.max(0, Math.ceil((plan.fin - maintenant) / 864e5));
     const ecart = (plan.fin - plan.minimum) / 864e5;
@@ -4437,7 +4463,7 @@ td .im{float:left;margin:0 10px 0 0}
       const l = plan.niveaux.filter((x) => x.cat === k);
       return l.length ? `<details data-niveaux="${k}"${k === "heros" ? " open" : ""}><summary>${titres[k]}</summary><ul class="niveaux">${l.map((x) => `<li>${image(x.id, true)}<span>${e(cat2.objet(x.id).nom)}</span><span>${x.a > x.de ? `${x.de || "nouveau"} → ` : ""}<b>${x.a}</b>${x.a >= x.max ? " (max)" : x.suite ? `, ${x.suite} en cours` : ` sur ${x.max}`}</span></li>`).join("")}</ul></details>` : "";
     }).join("")}` : "";
-    return { tete, jour, conseils, suite, niveaux, detail };
+    return { tete, jour, conseils, suite, niveaux, detail, potions: listePotions(plan, cat2, faits, maintenant, sac) };
   }
   var brut = (h) => h.replace(/<br>/g, ", ").replace(/<[^>]*>/g, "").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
   function aRappeler(plan, cat2, faits, nuits2, maintenant) {
@@ -5820,7 +5846,7 @@ td .im{float:left;margin:0 10px 0 0}
     montrerQuestions(t);
     montrerPassage(t);
     if (!etat.plan) {
-      for (const k of ["cle", "jour", "conseils", "niveaux", "suite", "detail"]) $2(`p-${k}`).innerHTML = "";
+      for (const k of ["cle", "jour", "potions", "conseils", "niveaux", "suite", "detail"]) $2(`p-${k}`).innerHTML = "";
       return;
     }
     const ouvre = {};
@@ -5831,7 +5857,15 @@ td .im{float:left;margin:0 10px 0 0}
     document.querySelectorAll("#p-niveaux details").forEach((d) => {
       plies[d.dataset.niveaux] = d.open;
     });
-    const p = afficherPlan(etat.plan, cat, etat.coches, nuits(etat.reglages.nuit, t - J6, t + 4 * J6), t, hdvFait());
+    const potions = {};
+    document.querySelectorAll("#p-potions details[open]").forEach((d) => {
+      potions[d.dataset.potion] = true;
+    });
+    const p = afficherPlan(etat.plan, cat, etat.coches, nuits(etat.reglages.nuit, t - J6, t + 4 * J6), t, hdvFait(), D.contenu(t));
+    $2("p-potions").innerHTML = p.potions;
+    document.querySelectorAll("#p-potions details").forEach((d) => {
+      if (potions[d.dataset.potion]) d.open = true;
+    });
     $2("p-cle").innerHTML = p.tete;
     $2("p-jour").innerHTML = guerreEnVue(t) + p.jour + rappels(t);
     $2("p-conseils").innerHTML = p.conseils;
