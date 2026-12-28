@@ -71,7 +71,7 @@ nav svg{display:block;width:24px;height:24px;margin:0 auto 2px;fill:none;stroke:
 .boite button.second{background:var(--fond)}
 .boite ul{margin:4px 0 12px}
 .alerte{color:var(--alerte);font-weight:600}
-.etape{display:grid;grid-template-columns:54px minmax(0,1fr)}
+.etape{display:grid;grid-template-columns:64px minmax(0,1fr)}
 .etape>time{font-weight:700;font-variant-numeric:tabular-nums;padding-top:17px}
 .etape>div{border-left:3px solid var(--trait);padding:4px 0 4px 18px}
 .acte{position:relative;display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;padding:10px 0;margin:0;font-size:16px;color:var(--encre);cursor:pointer}
@@ -89,6 +89,7 @@ nav svg{display:block;width:24px;height:24px;margin:0 auto 2px;fill:none;stroke:
 .legende i{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 6px 0 0}
 .legende span{margin-right:14px;white-space:nowrap}
 .reelle{display:flex;align-items:center;margin:0 0 8px 54px}
+.atemps{margin-left:54px}
 .reelle input{width:auto;margin:0 0 0 8px}
 .rappel{display:grid;grid-template-columns:44px minmax(0,1fr);grid-gap:12px;align-items:center;padding:8px 0}
 .rappel small{display:block;color:var(--doux);font-size:14px;line-height:1.4}
@@ -214,6 +215,11 @@ td .im{float:left;margin:0 10px 0 0}
         <p>Pas possible maintenant ? Coche plus haut ce que tu as vraiment fait, puis :</p>
         <button id="b-sans" type="button" class="second">Recalculer sans export</button>
       </div>
+      <details class="pli" id="p-rappels"><summary>Être prévenu à chaque action</summary>
+        <p>Ajoute le programme d’aujourd’hui au calendrier de ton téléphone : il sonnera à chaque action.</p>
+        <button id="b-rappels" type="button">Ajouter les rappels</button>
+        <p id="r-dit" role="status"></p>
+        <p class="note">À refaire chaque matin. Si ton plan change dans la journée, supprime les anciens rappels du calendrier : ils commencent tous par « COC ».</p></details>
       <div id="p-suite"></div>
       <details class="pli"><summary>Achats et objets à utiliser</summary><div id="p-conseils"></div></details>
       <details class="pli"><summary>Mes niveaux le jour de l’HDV suivant</summary><div id="p-niveaux"></div></details>
@@ -2896,7 +2902,11 @@ td .im{float:left;margin:0 10px 0 0}
         const { a } = l;
         let quand = t - a.t > RETARD ? t : Math.min(a.t, t);
         let tard = t - a.t > RETARD;
-        if (o2.heure) {
+        if (o2.aTemps) {
+          if (a.t > t) continue;
+          quand = a.t;
+          tard = false;
+        } else if (o2.heure) {
           if (!/^\d\d:\d\d/.test(o2.heure)) continue;
           const x = new Date(a.t);
           x.setHours(+o2.heure.slice(0, 2), +o2.heure.slice(3, 5), 0, 0);
@@ -2906,7 +2916,7 @@ td .im{float:left;margin:0 10px 0 0}
           tard = true;
         }
         etat2.faits = etat2.faits.filter((f) => f.ligne !== i || f.plan !== etat2.plan.cree);
-        const oui = o2.coche || !!o2.heure;
+        const oui = o2.coche || o2.aTemps || !!o2.heure;
         if (oui) {
           etat2.coches[i] = tard ? quand : true;
           etat2.faits.push({ ...a, t: quand, ligne: i, plan: etat2.plan.cree });
@@ -3375,7 +3385,7 @@ td .im{float:left;margin:0 10px 0 0}
           titre = titre0.replace("Achète", meme ? "Achète et utilise" : "Achète");
           detail = `${detail0}<br>${meme ? "" : `puis utilises-en ${x.usage.length} : `}${d}`;
         }
-        return `<label class="acte ${classe(x.l[0], cat2)}${fait ? " fait" : ""}">${image(im)}<span class="txt">${titre}<small>${detail}</small></span><input type="checkbox" data-i="${ids.join(",")}"${fait ? " checked" : ""}></label>${reelle ? `<label class="reelle">Faite à <input type="time" data-h="${ids.join(",")}" value="${heureChamp(reelle)}"></label>` : ""}`;
+        return `<label class="acte ${classe(x.l[0], cat2)}${fait ? " fait" : ""}">${image(im)}<span class="txt">${titre}<small>${detail}</small></span><input type="checkbox" data-i="${ids.join(",")}"${fait ? " checked" : ""}></label>${reelle ? `<label class="reelle">Faite à <input type="time" data-h="${ids.join(",")}" value="${heureChamp(reelle)}"></label><button type="button" class="second petit atemps" data-atemps="${ids.join(",")}">Non, je l’ai faite à temps</button>` : ""}`;
       }).join("");
       const tard = maintenant - g.t > 6e5 && g.actes.some((x) => x.l.concat(x.usage || []).some((l) => !faits[l.i]));
       return `<div class="etape${tard ? " tard" : ""}"><time>${heure(g.t)}</time><div>${mur}${tropEnsemble(g, faits)}${actes}</div></div>`;
@@ -3389,6 +3399,7 @@ td .im{float:left;margin:0 10px 0 0}
     return { debut, fin, reveil: nuit ? nuit.a : fin, suite: (nuit ? nuit.a : fin) + 4 * 36e5 };
   }
   var NOM_FILE = { ouvrier: ["Ouvriers", "défenses, pièges et héros"], labo: ["Labo", "tes priorités"], animalerie: ["Animalerie", "tes 4 familiers prioritaires, n’empêche pas l’HDV"] };
+  var deuxBoutons = (l) => `<button type="button" class="petit" data-atemps="${l.map((x) => x.i).join(",")}">J’ai tout fait à temps</button><button type="button" class="petit second" data-retard="oui">Je suis en retard</button>`;
   var jourLong = (t) => {
     const d = new Date(t).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
     return d.charAt(0).toUpperCase() + d.slice(1);
@@ -3398,8 +3409,8 @@ td .im{float:left;margin:0 10px 0 0}
     const jours2 = Math.max(0, Math.ceil((plan.fin - maintenant) / 864e5));
     const ecart = (plan.fin - plan.minimum) / 864e5;
     const d = new Date(plan.fin);
-    const date = d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
-    const tete = `<div class="cle"><div><span>HDV ${hdv + 1} possible le</span><b>${e(date)}</b></div><span>${jours2 > 1 ? `dans ${jours2} jours` : "très bientôt"}</span></div>`;
+    const date2 = d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+    const tete = `<div class="cle"><div><span>HDV ${hdv + 1} possible le</span><b>${e(date2)}</b></div><span>${jours2 > 1 ? `dans ${jours2} jours` : "très bientôt"}</span></div>`;
     const detail = `<ul>${plan.files.filter((f) => f.fin > maintenant).map((f) => `<li>${NOM_FILE[f.file][0]} (${NOM_FILE[f.file][1]}) : fini ${e(dateHeure(minute2(f.fin), maintenant))}</li>`).join("")}</ul>
     <p>${nombre(plan.essais)} plans essayés, voici le meilleur. ${ecart < 0.05 ? "On ne peut pas faire plus vite avec ces objets." : `Aucun plan ne peut finir avant le ${e(new Date(plan.minimum).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }))}. Il reste donc au plus ${nombre(Math.max(1, ecart))} jour${ecart >= 1.5 ? "s" : ""} à gagner, sans doute moins.`}</p>`;
     const restantes = plan.lignes.filter((l) => l.a.t < j.fin && (!faits[l.i] || l.a.t > maintenant - 864e5));
@@ -3418,7 +3429,7 @@ td .im{float:left;margin:0 10px 0 0}
     const tard = restantes.some((l) => !faits[l.i] && maintenant - l.a.t > 6e5);
     const files = ["ouvrier", "labo", "animalerie"].filter((f) => restantes.concat(demain).some((l) => classe(l, cat2) === f));
     const legende = files.length > 1 ? `<p class="legende">${files.map((f) => `<span><i style="background:var(--${f})"></i>${NOM_FILE[f][0]}</span>`).join(" ")}</p>` : "";
-    const jour = `${tard ? '<p class="alerte">Des actions prévues ne sont pas cochées. Coche celles que tu as faites. S’il en reste :</p><button type="button" class="petit" data-retard="oui">Je suis en retard</button>' : decale ? '<p class="alerte">Tu as fait une action plus tard que prévu : la suite est à refaire.</p><button type="button" class="petit" data-retard="oui">Je suis en retard</button>' : ""}
+    const jour = `${tard ? '<p class="alerte">Des actions prévues ne sont pas cochées. Coche celles que tu as faites. Déjà faites à l’heure prévue, mais pas cochées ? Touche « J’ai tout fait à temps ».</p>' + deuxBoutons(plan.lignes.filter((l) => !faits[l.i] && l.a.t < maintenant || faits[l.i] && faits[l.i] !== true)) : decale ? '<p class="alerte">Tu as fait une action plus tard que prévu : la suite est à refaire.</p>' + deuxBoutons(plan.lignes.filter((l) => faits[l.i] && faits[l.i] !== true)) : ""}
     <h2>${e(jourLong(j.debut))}</h2>${legende}${dessiner(restantes, cat2, faits, maintenant, true) || "<p>Rien à faire d’ici ce soir.</p>"}
     ${controle2}
     <h3>${e(jourLong(j.reveil))}, au réveil</h3>${dessiner(demain, cat2, faits, maintenant, true) || "<p>Rien avant midi.</p>"}`;
@@ -3442,11 +3453,22 @@ td .im{float:left;margin:0 10px 0 0}
     }
     const suite = groupes.length ? `<h3>Les jours suivants</h3>${groupes.map((g) => `<details class="pli" data-jour="${e(g.cle)}"><summary>${e(g.cle)}, ${g.l.length} action${g.l.length > 1 ? "s" : ""}</summary>${dessiner(g.l, cat2, faits, maintenant)}</details>`).join("")}` : "";
     const titres = { heros: "Héros", familier: "Familiers", troupe: "Troupes", siege: "Engins de siège", sort: "Sorts" };
-    const niveaux = (plan.niveaux || []).length ? `<p>Le ${e(date)}, si tu suis le plan :</p>${CATS.map((k) => {
+    const niveaux = (plan.niveaux || []).length ? `<p>Le ${e(date2)}, si tu suis le plan :</p>${CATS.map((k) => {
       const l = plan.niveaux.filter((x) => x.cat === k);
       return l.length ? `<details data-niveaux="${k}"${k === "heros" ? " open" : ""}><summary>${titres[k]}</summary><ul class="niveaux">${l.map((x) => `<li>${image(x.id, true)}<span>${e(cat2.objet(x.id).nom)}</span><span>${x.a > x.de ? `${x.de || "nouveau"} → ` : ""}<b>${x.a}</b>${x.a >= x.max ? " (max)" : x.suite ? `, ${x.suite} en cours` : ` sur ${x.max}`}</span></li>`).join("")}</ul></details>` : "";
     }).join("")}` : "";
     return { tete, jour, conseils, suite, niveaux, detail };
+  }
+  var brut = (h) => h.replace(/<br>/g, ", ").replace(/<[^>]*>/g, "").replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+  function aRappeler(plan, cat2, faits, nuits2, maintenant) {
+    const { reveil } = journee(nuits2, maintenant);
+    return etapes2(plan.lignes.filter((l) => !faits[l.i] && l.a.t > maintenant && l.a.t <= reveil + 9e5)).map((g) => ({
+      t: g.t,
+      textes: g.actes.map((x) => {
+        const s = brut(texte(x.l[0], cat2, x.l.length, maintenant)[1]);
+        return x.usage ? s.replace("Achète", x.usage.length === x.l.length ? "Achète et utilise" : `Achète (utilises-en ${x.usage.length})`) : s;
+      })
+    }));
   }
   function resumer(l, cat2, t) {
     return `${texte(l, cat2, 1, t)[1]}, ${dateHeure(minute2(l.a.t), t).replace("aujourd’hui ", "à ")}`;
@@ -4376,6 +4398,54 @@ td .im{float:left;margin:0 10px 0 0}
     });
   }
 
+  // src/moteur/rappels.js
+  var deux2 = (n) => `0${n}`.slice(-2);
+  var date = (t) => {
+    const d = new Date(t);
+    return `${d.getUTCFullYear()}${deux2(d.getUTCMonth() + 1)}${deux2(d.getUTCDate())}T${deux2(d.getUTCHours())}${deux2(d.getUTCMinutes())}00Z`;
+  };
+  var propre = (s) => s.replace(/\\/g, "\\\\").replace(/([;,])/g, "\\$1").replace(/\r?\n/g, "\\n");
+  function plier(l) {
+    const r = [];
+    let s = "";
+    let n = 0;
+    for (const c of l) {
+      const o2 = unescape(encodeURIComponent(c)).length;
+      if (n + o2 > 73) {
+        r.push(s);
+        s = " ";
+        n = 1;
+      }
+      s += c;
+      n += o2;
+    }
+    return r.concat(s).join("\r\n");
+  }
+  function calendrier(etapes3, maintenant) {
+    const l = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//planificateur-coc//FR", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
+    etapes3.forEach((e3, i) => {
+      const titre = `COC : ${e3.textes[0]}${e3.textes.length > 1 ? ` (+${e3.textes.length - 1})` : ""}`;
+      l.push(
+        "BEGIN:VEVENT",
+        `UID:${e3.t}-${i}@planificateur-coc`,
+        `DTSTAMP:${date(maintenant)}`,
+        `DTSTART:${date(e3.t)}`,
+        `DTEND:${date(e3.t + 3e5)}`,
+        `SUMMARY:${propre(titre)}`,
+        `DESCRIPTION:${propre(e3.textes.join("\n"))}`,
+        "TRANSP:TRANSPARENT",
+        "BEGIN:VALARM",
+        "ACTION:DISPLAY",
+        `DESCRIPTION:${propre(titre)}`,
+        "TRIGGER:PT0M",
+        "END:VALARM",
+        "END:VEVENT"
+      );
+    });
+    return `${l.concat("END:VCALENDAR").map(plier).join("\r\n")}\r
+`;
+  }
+
   // src/app.js
   var cat = creerCatalogue(jeu_default);
   var D = creerDossier(cat, VERSION_PLAN);
@@ -4681,7 +4751,10 @@ td .im{float:left;margin:0 10px 0 0}
     }
     const ids = c.dataset && (c.dataset.i || c.dataset.h);
     if (!ids || !etat.plan) return;
-    D.cocher(ids.split(",").map(Number), { coche: c.checked, heure: c.dataset.h ? c.value : "" }, Date.now());
+    noterCoches(ids, { coche: c.checked, heure: c.dataset.h ? c.value : "" });
+  }
+  function noterCoches(ids, o2) {
+    D.cocher(ids.split(",").map(Number), o2, Date.now());
     sauver();
     montrerPlan();
     montrerInfos();
@@ -4692,9 +4765,26 @@ td .im{float:left;margin:0 10px 0 0}
       boutons(false);
     } else if (enCalcul) planifier(enCalcul);
   }
+  function ajouterRappels() {
+    const t = Date.now();
+    const l = etat.plan ? aRappeler(etat.plan, cat, etat.coches, nuits(etat.reglages.nuit, t - J4, t + 4 * J4), t) : [];
+    if (!l.length) {
+      $2("r-dit").textContent = "Plus rien à faire d’ici ton réveil : aucun rappel à ajouter.";
+      return;
+    }
+    const ics = calendrier(l, t);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([ics], { type: "text/calendar;charset=utf-8" }));
+    a.download = "rappels-coc.ics";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    $2("r-dit").textContent = `${l.length} rappel${pluriel(l.length)}  : ouvre le fichier « rappels-coc.ics » que ton téléphone vient de recevoir, puis ajoute tout au calendrier.`;
+  }
   function cliquerPlan(ev) {
     const b2 = ev.target.dataset || {};
     if (b2.calcul) planifier();
+    if (b2.atemps) noterCoches(b2.atemps, { aTemps: true });
     if (b2.retard) {
       $2("p-retard").hidden = false;
       $2("p-retard").scrollIntoView();
@@ -5189,6 +5279,7 @@ td .im{float:left;margin:0 10px 0 0}
     $2("p-retard").hidden = !$2("p-retard").hidden;
     if (!$2("p-retard").hidden) $2("p-retard").scrollIntoView();
   });
+  $2("b-rappels").addEventListener("click", ajouterRappels);
   $2("b-sans").addEventListener("click", () => {
     $2("p-retard").hidden = true;
     planifier({ motif: "Plan remis à l’heure." });
