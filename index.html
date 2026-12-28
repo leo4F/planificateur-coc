@@ -4765,6 +4765,7 @@ td .im{float:left;margin:0 10px 0 0}
       boutons(false);
     } else if (enCalcul) planifier(enCalcul);
   }
+  var surIphone = () => /iP(hone|ad|od)/.test(navigator.userAgent) || /Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1;
   function ajouterRappels() {
     const t = Date.now();
     const l = etat.plan ? aRappeler(etat.plan, cat, etat.coches, nuits(etat.reglages.nuit, t - J4, t + 4 * J4), t) : [];
@@ -4773,13 +4774,24 @@ td .im{float:left;margin:0 10px 0 0}
       return;
     }
     const ics = calendrier(l, t);
+    const url = URL.createObjectURL(new Blob([ics], { type: "text/calendar;charset=utf-8" }));
+    const nb = `${l.length} rappel${pluriel(l.length)}`;
+    if (surIphone()) {
+      if (!/Version\//.test(navigator.userAgent) || /CriOS|FxiOS|EdgiOS|OPiOS|GSA/.test(navigator.userAgent)) {
+        $2("r-dit").textContent = "Ouvre cette page dans Safari : les autres navigateurs ne savent pas ajouter au calendrier.";
+        return;
+      }
+      $2("r-dit").textContent = `${nb} : touche « Tout ajouter », puis choisis un calendrier. Si tu ne vois que « OK », rien n’est ajouté.`;
+      window.location.href = url;
+      return;
+    }
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([ics], { type: "text/calendar;charset=utf-8" }));
+    a.href = url;
     a.download = "rappels-coc.ics";
     document.body.appendChild(a);
     a.click();
     a.remove();
-    $2("r-dit").textContent = `${l.length} rappel${pluriel(l.length)}  : ouvre le fichier « rappels-coc.ics » que ton téléphone vient de recevoir, puis ajoute tout au calendrier.`;
+    $2("r-dit").textContent = `${nb} : ouvre le fichier « rappels-coc.ics », puis ajoute tout au calendrier.`;
   }
   function cliquerPlan(ev) {
     const b2 = ev.target.dataset || {};
