@@ -193,6 +193,9 @@ td .im{float:left;margin:0 10px 0 0}
 .potions>li{display:grid;grid-template-columns:34px minmax(0,1fr);padding:8px 0;font-size:15px}
 .potions p{margin:2px 0 0}
 .potions ul li{padding:2px 0;font-variant-numeric:tabular-nums}
+.dire{border-top:1px solid var(--trait);padding:10px 0}
+.dire p{margin:0 0 6px}
+.boite>button+button{margin-top:8px}
 </style>
 </head>
 <body>
@@ -225,9 +228,17 @@ td .im{float:left;margin:0 10px 0 0}
         <h3>Plan en retard</h3>
         <p>Le plus sûr : colle un nouvel export. Il montre ce qui est lancé et ce qui ne l’est pas.</p>
         <button type="button" data-aller="export">Coller un nouvel export</button>
-        <p>Sans export : coche plus haut ce que tu as vraiment fait, puis recalcule.</p>
+        <p>Sans export : la page te demande d’abord ce que tu as vraiment fait.</p>
         <button id="b-sans" type="button" class="second">Recalculer sans export</button>
       </div>
+      <h2 class="espace">Potions en cours</h2>
+      <div id="p-actives"></div>
+      <details class="pli" id="p-corriger"><summary>Corriger une potion en cours</summary>
+        <label>Potion <select id="k-cle"></select></label>
+        <div class="cote"><label>Heures <input type="number" id="k-h" min="0" max="48" inputmode="numeric" placeholder="0"></label><label>Minutes <input type="number" id="k-m" min="0" max="59" inputmode="numeric" placeholder="0"></label></div>
+        <p class="note">Le temps restant écrit dans le jeu. Mets 0 si aucune ne tourne.</p>
+        <p id="k-dit" class="trop" role="alert"></p>
+        <button type="button" id="b-potion">Enregistrer et refaire le plan</button></details>
       <details class="pli" id="p-rappels"><summary>Rappels dans le calendrier</summary>
         <p>Ajoute le programme d’aujourd’hui au calendrier de ton téléphone : il sonnera à chaque action.</p>
         <button id="b-rappels" type="button">Ajouter les rappels</button>
@@ -1572,7 +1583,7 @@ td .im{float:left;margin:0 10px 0 0}
       const cle2 = a1(CLE_POTION, a.objet) && CLE_POTION[a.objet];
       if (!cle2) return "Cette potion n’accélère aucun chantier";
       const nb = a.nb === void 0 ? 1 : a.nb;
-      if (nbEnStock(etat2, a.objet) < nb) return `Pas assez de « ${cat2.magie[a.objet].nom} »`;
+      if (!a.sur && nbEnStock(etat2, a.objet) < nb) return `Pas assez de « ${cat2.magie[a.objet].nom} »`;
       prendre(etat2, a.objet, nb);
       etat2.potions[cle2] = Math.max(etat2.potions[cle2] || 0, etat2.t) + nb * cat2.magie[a.objet].duree * 1e3;
       return null;
@@ -1620,6 +1631,11 @@ td .im{float:left;margin:0 10px 0 0}
       const b2 = a1(BOUTIQUE, a.objet) ? BOUTIQUE[a.objet] : null;
       if (!b2) return "Objet absent de la boutique";
       const nb = a.nb === void 0 ? 1 : a.nb;
+      if (a.sur && !b2.delaiJours) {
+        etat2.medailles = Math.max(0, etat2.medailles - b2.prix * nb);
+        if (nbDansSac(etat2, a.objet) + nb <= cat2.magie[a.objet].max) ajouter(etat2, a.objet, nb, null);
+        return null;
+      }
       if (etat2.medailles < b2.prix * nb) return `Il manque ${b2.prix * nb - etat2.medailles} médailles`;
       if (nbDansSac(etat2, a.objet) + nb > cat2.magie[a.objet].max) return `Sac plein : ${cat2.magie[a.objet].max} au maximum`;
       if (b2.delaiJours) {
@@ -1643,6 +1659,13 @@ td .im{float:left;margin:0 10px 0 0}
       if (!m) return "Objet inconnu";
       if (!a.expire && m.max && nbDansSac(etat2, a.objet) + nb > m.max) return `Sac plein : ${m.max} au maximum`;
       ajouter(etat2, a.objet, nb, a.expire || null);
+      return null;
+    },
+    // L'utilisateur dit quelle potion tourne et jusqu'à quand : il voit le jeu, on le croit.
+    actif(etat2, cat2, a) {
+      if (!a1(POTIONS, a.cle)) return "Potion inconnue";
+      if (a.fin > etat2.t) etat2.potions[a.cle] = a.fin;
+      else delete etat2.potions[a.cle];
       return null;
     },
     compte(etat2, cat2, a) {
@@ -1685,7 +1708,7 @@ td .im{float:left;margin:0 10px 0 0}
       else {
         avancer(etat2, cat2, a.t, journal);
         if (a.nb !== void 0 && (!Number.isInteger(a.nb) || a.nb < (a.type === "compte" ? 0 : 1) || a.nb > 1e5)) raison = "Nombre invalide";
-        else if (!["gain", "compte", "boite"].includes(a.type) && indisponible(etat2, a.t)) raison = "Tu n’es pas disponible à cette heure";
+        else if (!["gain", "compte", "boite", "actif"].includes(a.type) && indisponible(etat2, a.t)) raison = "Tu n’es pas disponible à cette heure";
         else if (!a1(ACTIONS, a.type)) raison = "Action inconnue";
         else raison = ACTIONS[a.type](etat2, cat2, a, journal);
       }
@@ -2729,7 +2752,16 @@ td .im{float:left;margin:0 10px 0 0}
     const bout = Math.max(horizon, depart.t, passage ? passage.fin : 0) + 1e3;
     const avecHdv = !passage ? mieux.actions : commun.direct || passage.avec ? passage.tout : pendantHdv(depart, cat2, passage, files, commun, bout);
     const remparts = options2.remparts === void 0 ? true : options2.remparts;
-    const murs = avecRemparts(depart, cat2, avecHdv, bout, passage && !commun.direct ? passage.t : files.ouvrier ? files.ouvrier.fin : fin, { deja: options2.deja, remparts });
+    const murer = (l) => avecRemparts(depart, cat2, l, bout, passage && !commun.direct ? passage.t : files.ouvrier ? files.ouvrier.fin : fin, { deja: options2.deja, remparts });
+    const attendues1 = apresCelleQuiTourne(depart, avecHdv, commun.dispo);
+    let murs = murer(attendues1);
+    if (attendues1 !== avecHdv && (!murs.r.possible || Math.abs(derniereFin(depart, cat2, murs.r.journal, commun.prio, commun.attendues) - fin) > 6e4)) murs = murer(avecHdv);
+    for (let n = 0, base = attendues1; n < 10 && murs.r.possible; n++) {
+      const c = herosEnGuerre(depart, murs.r.journal, murs.r.etat).find((y) => y.vers > (commun.prio.get(y.id) || 0));
+      if (!c) break;
+      base = base.filter((a) => !(a.id === c.id && a.t >= c.de));
+      murs = murer(base);
+    }
     const { actions, r } = murs;
     if (passage) passage.fin = finHdv(r) || passage.fin;
     if (!r.possible) throw new Error(`Plan refusé par le simulateur : ${r.refus[0].raison}`);
@@ -2738,6 +2770,19 @@ td .im{float:left;margin:0 10px 0 0}
     const arrivee = etatAuPassage(depart, cat2, actions, fin);
     const limite = commun.direct ? fin : Math.max(depart.t, ...commun.attendues.map((k) => files[k] ? files[k].minimum : 0));
     return { fin, minimum: limite, files, actions, journal: r.journal, etat: r.etat, depart, arrivee, manque: murs.manque, passage: passage && { t: passage.t, fin: passage.fin, avec: passage.avec, ...autre ? { autre } : {} }, prio: commun.prio, attendues: commun.attendues, direct: !!commun.direct, remparts, essais: faits, cree: depart.t, medailles: mieux.medailles };
+  }
+  function apresCelleQuiTourne(depart, actions, dispo) {
+    let l = actions;
+    for (const cle2 of Object.keys(depart.potions)) {
+      const { objet: objet2 } = POTIONS[cle2];
+      const fin = depart.potions[cle2];
+      let t = minute(fin - 10 * 6e4);
+      if (dispo.prochain(t) !== t) t = Math.floor(dispo.dernier(fin) / 6e4) * 6e4;
+      if (dispo.prochain(t) !== t) continue;
+      const vise = (a) => a.objet === objet2 && (a.type === "potion" || a.type === "acheter") && a.t < t;
+      if (l.some((a) => vise(a) && a.type === "potion")) l = l.map((a) => vise(a) ? { ...a, t } : a);
+    }
+    return l === actions ? actions : l.map((a, i) => ({ a, i, rang: actions[i] === a ? 1 : 0 })).sort((x, y) => x.a.t - y.a.t || x.rang - y.rang || x.i - y.i).map((x) => x.a);
   }
   function reserverLivre(depart, cat2, commun) {
     if (!cat2.ligne(HDV, depart.niv.hdv + 1) || depart.chantiers.some((c) => c.id === HDV)) return null;
@@ -3493,6 +3538,7 @@ td .im{float:left;margin:0 10px 0 0}
         x.nb = entier(x.nb, plafond(cat2, x.objet));
       };
       const lot = (x) => x && TEMPORAIRES.includes(x.objet) && x.expire > 0;
+      etat2.faits = etat2.faits.filter((f) => f.type !== "actif" || POTIONS[f.cle] && f.fin >= 0 && f.fin <= f.t + 2 * J6);
       for (const f of etat2.faits) {
         if (f.type === "compte" || f.type === "gain") juste(f);
         if (f.type === "boite") {
@@ -3878,7 +3924,7 @@ td .im{float:left;margin:0 10px 0 0}
         const oui = o2.coche || o2.aTemps || !!o2.heure;
         if (oui) {
           etat2.coches[i] = tard ? quand : true;
-          etat2.faits.push({ ...a, t: quand, ligne: i, plan: etat2.plan.cree });
+          etat2.faits.push({ ...a, ...a.type === "potion" || a.type === "acheter" ? { sur: true } : {}, t: quand, ligne: i, plan: etat2.plan.cree });
         } else delete etat2.coches[i];
         const p = a.type === "gain" && a.cle && d.palierDe(a.cle);
         if (p) {
@@ -3886,6 +3932,26 @@ td .im{float:left;margin:0 10px 0 0}
         }
       }
       etat2.faits.sort((x, y) => x.t - y.t || x.ligne - y.ligne);
+    };
+    d.aDire = (t) => etat2.plan ? etat2.plan.lignes.filter(({ a, i }) => {
+      if (etat2.coches[i] || estMur(a) || t - a.t < 6e4) return false;
+      const p = a.cle && d.palierDe(a.cle);
+      return !(p && p.pris);
+    }) : [];
+    d.enCours = (t) => {
+      const l = {};
+      try {
+        const x = etat2.json ? d.actuel(t).etat.potions : {};
+        for (const k of Object.keys(x)) if (x[k] > t) l[k] = x[k];
+      } catch (y) {
+      }
+      return l;
+    };
+    d.reglerPotion = (cle2, minutes, t) => {
+      const m = Math.round(Number(minutes));
+      if (!POTIONS[cle2] || !(m >= 0 && m <= 2880)) return "Écris une durée entre 0 et 48 heures.";
+      noterFait({ type: "actif", cle: cle2, fin: t + m * 6e4, t });
+      return "";
     };
     d.depasse = (t) => !!etat2.plan && etat2.plan.lignes.some((l) => etat2.coches[l.i] ? etat2.coches[l.i] !== true : !estMur(l.a) && t - l.a.t > RETARD);
     d.enRetard = (t) => etat2.plan ? etat2.plan.lignes.filter((l) => !etat2.coches[l.i] && !estMur(l.a) && t - l.a.t > RETARD) : [];
@@ -3988,7 +4054,8 @@ td .im{float:left;margin:0 10px 0 0}
       const { etat: depart, refus } = d.actuel(t);
       const gains = d.choisir(depart, t);
       const ancien = etat2.plan;
-      const r = yield* optimiser(depart, cat2, { essais: o2.essais, graine: o2.graine || 1, lot: o2.lot, objectifs: d.objectifs(), remparts: d.remparts(), direct: d.direct(), deja: d.dejaDepense(t), genes: o2.zero ? void 0 : ancien ? ancien.genes : o2.genes, gains });
+      const apres = o2.marge ? { ...depart, indispos: depart.indispos.concat({ de: depart.t, a: depart.t + o2.marge }) } : depart;
+      const r = yield* optimiser(apres, cat2, { essais: o2.essais, graine: o2.graine || 1, lot: o2.lot, objectifs: d.objectifs(), remparts: d.remparts(), direct: d.direct(), deja: d.dejaDepense(t), genes: o2.zero ? void 0 : ancien ? ancien.genes : o2.genes, gains });
       const vieux = d.ancienPlan(depart, t);
       const controle2 = (x) => {
         const v = verifierPlan(x, cat2);
@@ -4283,8 +4350,15 @@ td .im{float:left;margin:0 10px 0 0}
     const fins = r.journal.filter((j) => j.type === "fin").map((j) => ({ ...j }));
     const faits = r.journal.filter((j) => j.type === "lancer");
     const capacite = suiviCapacites(r.depart.objets, r.journal);
+    const tourne = { ...r.depart.potions };
     const lignes = r.actions.map((a, i) => {
       const l = { a, i };
+      if (a.type === "potion") {
+        const k = Object.keys(POTIONS).find((x) => POTIONS[x].objet === a.objet);
+        const encore = tourne[k] > a.t;
+        tourne[k] = Math.max(tourne[k] || 0, a.t) + (a.nb || 1) * cat2.magie[a.objet].duree * 1e3;
+        if (encore) l.jusque = tourne[k];
+      }
       if (a.type === "lancer") {
         const j = faits.find((x) => !x.vu && x.t === a.t && x.id === a.id && x.de === a.de && x.exemplaire === a.exemplaire && x.anneaux === a.anneaux);
         j.vu = true;
@@ -4342,7 +4416,7 @@ td .im{float:left;margin:0 10px 0 0}
     }
     if (a.type === "acheter") return [a.objet, `Achète ${fois}<b>${e(m)}</b>`, `${nombre(a.prix * nb)} médailles de ligue, dans la boutique`];
     if (a.type === "gain") return [a.objet, `Récupère ${a.nb > 1 ? `${nombre(a.nb)} ${cat2.magie[a.objet] ? "× " : ""}` : ""}<b>${e(m || a.source)}</b>`, a.cle && a.cle.indexOf("main-") !== 0 ? e(a.source) : ""];
-    if (a.type === "potion") return [a.objet, `Utilise ${fois}<b>${e(m)}</b>`, `vitesse x${cat2.magie[a.objet].vitesse} pendant ${duree(cat2.magie[a.objet].duree * nb)}`];
+    if (a.type === "potion") return [a.objet, `Utilise ${fois}<b>${e(m)}</b>`, `vitesse x${cat2.magie[a.objet].vitesse} pendant ${duree(cat2.magie[a.objet].duree * nb)}${l.jusque ? ", en plus de celle qui tourne déjà" : ""}`];
     if (a.type === "livre") return [a.objet, `Utilise <b>${e(m)}</b>`, `sur ${e(cible)}, fini tout de suite`];
     if (a.type === "marteau") return [a.objet, `Utilise <b>${e(m)}</b>`, `sur ${e(cible)}, sans payer ni attendre`];
     if (a.type === "assistant") return [a.assistant, `Envoie <b>${e(cat2.assistant(a.assistant).nom)}</b>`, `sur ${e(cible)}`];
@@ -4426,6 +4500,15 @@ td .im{float:left;margin:0 10px 0 0}
   }
   var NOM_FILE = { ouvrier: ["Ouvriers", "bâtiments, pièges et héros"], labo: ["Labo", "tes priorités"], animalerie: ["Animalerie", "n’empêche pas l’HDV"] };
   var deuxBoutons = (l) => `<button type="button" class="petit" data-atemps="${l.map((x) => x.i).join(",")}">J’ai tout fait à temps</button><button type="button" class="petit second" data-retard="oui">Je suis en retard</button>`;
+  function aConfirmer(lignes, cat2, maintenant) {
+    return etapes2(lignes).flatMap((g) => g.actes.map((x) => {
+      const usage = x.usage || [];
+      const lots2 = x.l.map((l, k) => [l.i].concat(usage[k] ? [usage[k].i] : []));
+      for (const l of usage.slice(x.l.length)) lots2.push([l.i]);
+      const titre = texte(x.l[0], cat2, 1, maintenant)[1];
+      return { lots: lots2, texte: usage.length ? titre.replace("Achète", "Achète et utilise") : titre, t: x.l[0].a.t };
+    }));
+  }
   var premier = (d) => d.replace(/(^| )1 /, "$11er ");
   var jourLong = (t) => {
     const d = premier(new Date(t).toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" }));
@@ -4462,7 +4545,7 @@ td .im{float:left;margin:0 10px 0 0}
     const [de, a] = [b2.t, b2.a].map((x) => premier(new Date(x).toLocaleDateString("fr-FR", { day: "numeric", month: "long" })));
     return `<p>Tes anneaux : ${b2.nb} servent à monter ${b2.murs} rempart${b2.murs > 1 ? "s" : ""}, ${de === a ? `le ${e(de)}` : `entre le ${e(de)} et le ${e(a)}`}. Ils t’épargnent ${nombre(b2.vaut)} d’or ou d’élixir.${b2.attend ? " Garde-les jusque-là : les réductions baissent le prix en or, pas le nombre d’anneaux." : ""}</p>`;
   }
-  var POTIONS2 = ["Builder Potion", "Research Potion", "Pet Potion"];
+  var TOUJOURS = ["Builder Potion", "Research Potion", "Pet Potion"];
   function listePotions(plan, cat2, faits, maintenant, sac) {
     const dates = {};
     for (const l of plan.lignes) {
@@ -4474,7 +4557,7 @@ td .im{float:left;margin:0 10px 0 0}
       else d.push({ t, nb: 1 });
     }
     const point = (x) => `<li>${e(dateHeure(x.t, maintenant))}${x.nb > 1 ? `, ${x.nb} à la suite` : ""}${x.t < maintenant - 6e5 ? " <small>(pas encore cochée)</small>" : ""}</li>`;
-    return `<h2 class="espace">Potions à utiliser</h2><ul class="potions">${POTIONS2.concat(Object.keys(dates).filter((o2) => !POTIONS2.includes(o2))).map((o2) => {
+    return `<h2 class="espace">Potions à utiliser</h2><ul class="potions">${TOUJOURS.concat(Object.keys(dates).filter((o2) => !TOUJOURS.includes(o2))).map((o2) => {
       const d = dates[o2] || [];
       const nb = d.reduce((s, x) => s + x.nb, 0);
       const reste = d.slice(3);
@@ -5799,6 +5882,61 @@ td .im{float:left;margin:0 10px 0 0}
     montrerQuestions(t);
     return true;
   }
+  var MARGE = 5 * 6e4;
+  var aVerifier = null;
+  function demanderFaits(o2) {
+    const t = Date.now();
+    const l = D.aDire(t);
+    if (o2.verifie || !l.length) return false;
+    calcul++;
+    enCalcul = null;
+    etat.vieux = true;
+    sauver();
+    boutons(false);
+    aVerifier = { o: o2, plan: etat.plan, groupes: aConfirmer(l, cat, t) };
+    $2("p-calcul").innerHTML = `<div class="boite" id="b-faits"><h3>Avant de refaire le plan</h3><p>Dis ce que tu as déjà fait, surtout les potions. Sinon, elles seraient redemandées.</p>${aVerifier.groupes.map((g, k) => `<div class="dire"><p>${g.lots.length > 1 ? `${g.lots.length} × ` : ""}${g.texte}</p><div class="cote"><label>Fait <select data-dire="${k}"><option value="">Choisis</option>${g.lots.length > 1 ? `<option value="0">Aucun</option>${g.lots.map((x, n) => `<option value="${n + 1}">${n + 1} sur ${g.lots.length}</option>`).join("")}` : '<option value="1">Oui</option><option value="0">Non</option>'}</select></label><label>Heure <input type="time" data-quand="${k}" value="${heureChamp(g.t)}"></label></div></div>`).join("")}<p id="f-dit" class="trop" role="alert"></p><button type="button" data-faits="ok">Valider et refaire le plan</button><button type="button" class="second" data-faits="tout">J’ai tout fait à l’heure</button></div>`;
+    return true;
+  }
+  function validerFaits(tout) {
+    const v = aVerifier;
+    if (!v) return;
+    if (v.plan !== etat.plan) {
+      aVerifier = null;
+      $2("p-calcul").innerHTML = "";
+      planifier(v.o);
+      return;
+    }
+    const choix = v.groupes.map((g, k) => ({ g, n: tout ? `${g.lots.length}` : document.querySelector(`[data-dire="${k}"]`).value, h: document.querySelector(`[data-quand="${k}"]`).value }));
+    if (choix.some((x) => x.n === "")) {
+      $2("f-dit").textContent = "Réponds à chaque ligne.";
+      return;
+    }
+    const t = Date.now();
+    for (const { g, n, h } of choix) for (const ids of g.lots.slice(0, +n)) D.cocher(ids, tout || !h || h === heureChamp(g.t) ? { aTemps: true } : { heure: h }, t);
+    aVerifier = null;
+    sauver();
+    montrerPlan();
+    montrerInfos();
+    planifier({ ...v.o, verifie: true });
+  }
+  function montrerActives(t) {
+    const x = D.enCours(t);
+    const l = Object.keys(x);
+    $2("p-actives").innerHTML = l.length ? `<ul class="potions">${l.map((k) => `<li>${image(POTIONS[k].objet, true)}<div><b>${e2(cat.magie[POTIONS[k].objet].nom)}</b><p>Encore ${e2(duree(Math.round((x[k] - t) / 6e4) * 60))}, jusqu’à ${e2(dateHeure(x[k], t))}</p></div></li>`).join("")}</ul>` : "<p>Aucune, d’après l’outil.</p>";
+  }
+  function corrigerPotion() {
+    const t = Date.now();
+    const h = $2("k-h").value;
+    const m = $2("k-m").value;
+    const raison = h === "" && m === "" ? "Écris le temps restant." : D.reglerPotion($2("k-cle").value, 60 * +h + +m, t);
+    $2("k-dit").textContent = raison;
+    if (raison) return;
+    $2("k-h").value = "";
+    $2("k-m").value = "";
+    $2("p-corriger").open = false;
+    window.scrollTo(0, 0);
+    change("Potion en cours : c’est noté.");
+  }
   var essaisRates = (n) => {
     try {
       if (n !== void 0) localStorage.setItem(`${CLE}-calcul`, n);
@@ -5808,7 +5946,8 @@ td .im{float:left;margin:0 10px 0 0}
     }
   };
   function planifier(o2 = {}) {
-    if (!etat.json || demanderSac()) return;
+    if (!etat.json) return;
+    if (o2.mieux ? D.aDire(Date.now()).length : demanderSac() || demanderFaits(o2)) return;
     const n = ++calcul;
     const ancien = etat.plan;
     const coches = { ...etat.coches };
@@ -5839,7 +5978,7 @@ td .im{float:left;margin:0 10px 0 0}
     };
     let gen;
     try {
-      gen = D.calculer({ essais: o2.mieux ? 1e5 : 6e3, graine: o2.mieux ? 1 + t0 % 1e6 : o2.essai || 1, zero: !!o2.mieux || !!o2.essai }, t0);
+      gen = D.calculer({ essais: o2.mieux ? 1e5 : 6e3, graine: o2.mieux ? 1 + t0 % 1e6 : o2.essai || 1, zero: !!o2.mieux || !!o2.essai, marge: MARGE }, t0);
     } catch (x) {
       rate(x);
       return;
@@ -5863,6 +6002,17 @@ td .im{float:left;margin:0 10px 0 0}
         return;
       }
       const { r, refus, garde: pareil2 } = p.value;
+      const passe2 = !pareil2 && r.actions.some((a) => a.t < Date.now() - 6e4 && !(a.type === "lancer" && a.nb));
+      if (o2.mieux && !pareil2 && (passe2 || D.aDire(Date.now()).length)) {
+        etat.vieux = false;
+        sauver();
+        fini("");
+        return;
+      }
+      if (passe2 && !o2.encore) {
+        planifier({ ...o2, encore: true });
+        return;
+      }
       const alertes = refus.length ? `<p class="alerte">Une action cochée ne colle pas avec ton export (${e2(refus[0].raison)}). Refais un export pour être sûr.</p>` : "";
       if (o2.mieux && pareil2) {
         ancien.essais += p.value.essais;
@@ -5930,6 +6080,7 @@ td .im{float:left;margin:0 10px 0 0}
     document.querySelectorAll("#s-plan > .pli").forEach((d) => {
       d.hidden = !etat.plan;
     });
+    montrerActives(t);
     montrerConstat(t);
     montrerQuestions(t);
     montrerPassage(t);
@@ -6105,6 +6256,10 @@ td .im{float:left;margin:0 10px 0 0}
       return;
     }
     if (b2.calcul) planifier();
+    if (b2.faits) {
+      validerFaits(b2.faits === "tout");
+      return;
+    }
     if (b2.atemps) noterCoches(b2.atemps, { aTemps: true });
     if (b2.retard) {
       $2("p-retard").hidden = false;
@@ -6618,7 +6773,7 @@ td .im{float:left;margin:0 10px 0 0}
       $2("p-retard").hidden = true;
       montrerInfos();
       aller("plan");
-      planifier({ motif: "Nouvel export lu." });
+      planifier({ motif: "Nouvel export lu.", verifie: true });
     } catch (x) {
       Object.assign(etat, JSON.parse(avant));
       constat = null;
@@ -6681,6 +6836,8 @@ td .im{float:left;margin:0 10px 0 0}
       window.scrollTo(0, 0);
     }
   });
+  $2("k-cle").innerHTML = Object.keys(POTIONS).map((k) => `<option value="${k}">${e2(cat.magie[POTIONS[k].objet].nom)}</option>`).join("");
+  $2("b-potion").addEventListener("click", corrigerPotion);
   $2("b-mieux").addEventListener("click", () => {
     planifier({ mieux: true });
     window.scrollTo(0, 0);
