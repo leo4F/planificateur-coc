@@ -3448,9 +3448,11 @@ td .im{float:left;margin:0 10px 0 0}
   var RETARD = 5 * 6e4;
   var copie = (x) => JSON.parse(JSON.stringify(x));
   var entier = (n, max) => Math.min(max, Math.max(0, Math.round(Number(n) || 0)));
+  var FESTIVAL_PREVU = Date.parse("2027-01-08T07:00:00+01:00");
+  var FESTIVAL_FINI = Date.parse("2026-12-31T09:00:00+01:00");
   var DEFAUT = {
     pass: { actif: true, pourcent: 20, fin: Date.parse("2027-01-01T09:00:00+01:00") },
-    promos: [{ id: "festival", nom: "Festival", pourcent: 50, de: 0, fin: Date.parse("2027-01-08T07:00:00+01:00") }],
+    promos: [{ id: "festival", nom: "Festival", pourcent: 50, de: 0, fin: FESTIVAL_FINI }],
     nuit: { coucher: "23:00", lever: "08:00" },
     gob: { actif: true, fin: Date.parse("2027-01-07T08:00:00+01:00") },
     sac: {},
@@ -3522,6 +3524,11 @@ td .im{float:left;margin:0 10px 0 0}
         etat2.vieux = !!s.vieux || s.plan.version !== version || !!d.migre;
       }
       if (v.fest && !Array.isArray(v.promos)) etat2.reglages.promos = v.fest.actif === false ? [] : [{ id: "festival", nom: "Festival", pourcent: v.fest.pourcent || 50, de: 0, fin: v.fest.fin || DEFAUT.promos[0].fin }];
+      for (const p of g().promos) if (p.id === "festival" && p.fin === FESTIVAL_PREVU) {
+        p.fin = FESTIVAL_FINI;
+        d.prix = true;
+        if (etat2.plan) etat2.vieux = true;
+      }
       for (const k of FRIANDISES) if (g().sac[k] > 0) {
         g().boite.push({ objet: k, nb: g().sac[k], expire: t + J6 });
         delete g().sac[k];
@@ -6871,7 +6878,7 @@ td .im{float:left;margin:0 10px 0 0}
     } catch (x) {
     }
     const sansAnneaux = etat.plan && !etat.vieux && etat.plan.remparts && etat.plan.remparts.bagues === void 0 && D.contenu(Date.now())("Wall Ring") > 0;
-    const nouveau = [D.migre ? "Labo : plus d’objectif, il tourne en continu." : "", sansAnneaux ? "Tes anneaux sont dans le plan." : ""].filter(Boolean).join(" ");
+    const nouveau = [D.prix ? "Le -50 % est fini : prix et temps corrigés." : "", D.migre ? "Labo : plus d’objectif, il tourne en continu." : "", sansAnneaux ? "Tes anneaux sont dans le plan." : ""].filter(Boolean).join(" ");
     if (nouveau && essaisRates() < 3) planifier({ motif: nouveau });
     else if ((!etat.plan || etat.vieux) && essaisRates() < 3) planifier();
     else if (!etat.plan || etat.vieux) $2("p-calcul").innerHTML = '<div class="boite"><h3>Le dernier calcul ne s’est pas terminé</h3><p>Vérifie les nombres de ton sac, puis réessaie.</p><button type="button" data-calcul="oui">Réessayer</button></div>';
